@@ -24,7 +24,7 @@ ifeq ($(OS),Windows_NT)
       CC=cl
     endif
   endif
-  ifeq ($(CC),gcc)
+  ifneq ($(filter %gcc,$(CC)),)
     CFLAGS += -fPIC -g -std=gnu11 -Wno-abi -fsigned-char
     CFLAGS += -fno-tree-sra
     COPTFLAGS = -O3 -DNDEBUG
@@ -49,7 +49,7 @@ ifeq ($(OS),Windows_NT)
   CPPFLAGS = -I$(SRC_DIR)
   LDLIBS   = $(MIR_LIBS)
   COMPILE = $(CC) $(CPPFLAGS) $(CFLAGS)
-  ifeq ($(CC),gcc)
+  ifneq ($(filter %gcc,$(CC)),)
     COMPILE += -MMD -MP
   endif
   LINK = $(CC) $(LDFLAGS)
