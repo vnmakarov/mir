@@ -359,6 +359,15 @@ static void *reg_malloc (c2m_ctx_t c2m_ctx, size_t s) {
   return mem;
 }
 
+/* Like reg_malloc, but the caller frees the memory with MIR_free.  A failure goes to
+   alloc_error, as in reg_malloc, so call it only inside c2mir_compile.  */
+static void *c2mir_malloc (c2m_ctx_t c2m_ctx, size_t s) {
+  void *mem = MIR_malloc (c2m_alloc (c2m_ctx), s);
+
+  if (mem == NULL) alloc_error (c2m_ctx, "no memory");
+  return mem;
+}
+
 static void reg_memory_pop (c2m_ctx_t c2m_ctx, size_t mark) {
   MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
   while (VARR_LENGTH (void_ptr_t, reg_memory) > mark)
@@ -465,11 +474,12 @@ void c2mir_init (MIR_context_t ctx) {
 }
 
 void c2mir_finish (MIR_context_t ctx) {
+  MIR_alloc_t alloc = MIR_get_alloc (ctx);
   struct c2m_ctx **c2m_ctx_ptr = c2m_ctx_loc (ctx), *c2m_ctx = *c2m_ctx_ptr;
 
   str_finish (c2m_ctx);
   reg_memory_finish (c2m_ctx);
-  free (c2m_ctx);
+  MIR_free (alloc, c2m_ctx);
   *c2m_ctx_ptr = NULL;
 }
 
@@ -926,23 +936,23 @@ static void init_streams (c2m_ctx_t c2m_ctx) {
   VARR_CREATE (stream_t, streams, alloc, 32);
 }
 
-static void free_stream (stream_t s) {
+static void free_stream (c2m_ctx_t c2m_ctx, stream_t s) {
   VARR_DESTROY (char, s->ln);
-  free (s);
+  MIR_free (c2m_alloc (c2m_ctx), s);
 }
 
 static void finish_streams (c2m_ctx_t c2m_ctx) {
-  if (eof_s != NULL) free_stream (eof_s);
+  if (eof_s != NULL) free_stream (c2m_ctx, eof_s);
   if (streams == NULL) return;
-  while (VARR_LENGTH (stream_t, streams) != 0) free_stream (VARR_POP (stream_t, streams));
+  while (VARR_LENGTH (stream_t, streams) != 0) free_stream (c2m_ctx, VARR_POP (stream_t, streams));
   VARR_DESTROY (stream_t, streams);
 }
 
-static stream_t new_stream (MIR_alloc_t alloc, FILE *f, const char *fname,
+static stream_t new_stream (c2m_ctx_t c2m_ctx, FILE *f, const char *fname,
                             int (*getc_func) (c2m_ctx_t)) {
-  stream_t s = MIR_malloc (alloc, sizeof (struct stream));
+  stream_t s = c2mir_malloc (c2m_ctx, sizeof (struct stream));
 
-  VARR_CREATE (char, s->ln, alloc, 128);
+  VARR_CREATE (char, s->ln, c2m_alloc (c2m_ctx), 128);
   s->f = f;
   s->fname = s->pos.fname = fname;
   s->pos.lno = 0;
@@ -956,13 +966,12 @@ static stream_t new_stream (MIR_alloc_t alloc, FILE *f, const char *fname,
 static void add_stream (c2m_ctx_t c2m_ctx, FILE *f, const char *fname,
                         int (*getc_func) (c2m_ctx_t)) {
   assert (fname != NULL);
-  MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
   if (cs != NULL && cs->f != NULL && cs->f != stdin) {
     fgetpos (cs->f, &cs->fpos);
     fclose (cs->f);
     cs->f = NULL;
   }
-  cs = new_stream (alloc, f, fname, getc_func);
+  cs = new_stream (c2m_ctx, f, fname, getc_func);
   VARR_PUSH (stream_t, streams, cs);
 }
 
@@ -1074,9 +1083,8 @@ static void cs_unget (c2m_ctx_t c2m_ctx, int c) {
 
 static void set_string_stream (c2m_ctx_t c2m_ctx, const char *str, pos_t pos,
                                void (*transform) (const char *, VARR (char) *)) {
-  MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
   /* read from string str */
-  cs = new_stream (alloc, NULL, NULL, NULL);
+  cs = new_stream (c2m_ctx, NULL, NULL, NULL);
   VARR_PUSH (stream_t, streams, cs);
   cs->pos = pos;
   if (transform != NULL) {
@@ -1088,7 +1096,7 @@ static void set_string_stream (c2m_ctx_t c2m_ctx, const char *str, pos_t pos,
 
 static void remove_string_stream (c2m_ctx_t c2m_ctx) {
   assert (cs->f == NULL && cs->f == NULL);
-  free_stream (VARR_POP (stream_t, streams));
+  free_stream (c2m_ctx, VARR_POP (stream_t, streams));
   cs = VARR_LAST (stream_t, streams);
 }
 
@@ -1569,7 +1577,7 @@ static token_t get_next_pptoken_1 (c2m_ctx_t c2m_ctx, int header_p) {
     case ']': return new_token (c2m_ctx, cs->pos, "]", curr_c, N_IGNORE);
     case EOF: {
       pos = cs->pos;
-      if (eof_s != NULL) free_stream (eof_s);
+      if (eof_s != NULL) free_stream (c2m_ctx, eof_s);
       if (eof_s != cs && cs->f != stdin && cs->f != NULL) {
         fclose (cs->f);
         cs->f = NULL;
@@ -2100,7 +2108,7 @@ static void init_macros (c2m_ctx_t c2m_ctx) {
 static macro_t new_macro (c2m_ctx_t c2m_ctx, token_t id, VARR (token_t) * params,
                           VARR (token_t) * replacement) {
   pre_ctx_t pre_ctx = c2m_ctx->pre_ctx;
-  macro_t tab_m, m = malloc (sizeof (struct macro));
+  macro_t tab_m, m = c2mir_malloc (c2m_ctx, sizeof (struct macro));
 
   m->id = id;
   m->params = params;
@@ -2120,15 +2128,16 @@ static void finish_macros (c2m_ctx_t c2m_ctx) {
 
       if (m->params != NULL) VARR_DESTROY (token_t, m->params);
       if (m->replacement != NULL) VARR_DESTROY (token_t, m->replacement);
-      free (m);
+      MIR_free (c2m_alloc (c2m_ctx), m);
     }
     VARR_DESTROY (macro_t, macros);
   }
   if (macro_tab != NULL) HTAB_DESTROY (macro_t, macro_tab);
 }
 
-static macro_call_t new_macro_call (MIR_alloc_t alloc, macro_t m, pos_t pos) {
-  macro_call_t mc = malloc (sizeof (struct macro_call));
+static macro_call_t new_macro_call (c2m_ctx_t c2m_ctx, macro_t m, pos_t pos) {
+  MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
+  macro_call_t mc = c2mir_malloc (c2m_ctx, sizeof (struct macro_call));
 
   mc->macro = m;
   mc->pos = pos;
@@ -2138,7 +2147,7 @@ static macro_call_t new_macro_call (MIR_alloc_t alloc, macro_t m, pos_t pos) {
   return mc;
 }
 
-static void free_macro_call (macro_call_t mc) {
+static void free_macro_call (c2m_ctx_t c2m_ctx, macro_call_t mc) {
   VARR_DESTROY (token_t, mc->repl_buffer);
   if (mc->args != NULL) {
     while (VARR_LENGTH (token_arr_t, mc->args) != 0) {
@@ -2147,11 +2156,11 @@ static void free_macro_call (macro_call_t mc) {
     }
     VARR_DESTROY (token_arr_t, mc->args);
   }
-  free (mc);
+  MIR_free (c2m_alloc (c2m_ctx), mc);
 }
 
-static ifstate_t new_ifstate (int skip_p, int true_p, int else_p, pos_t if_pos) {
-  ifstate_t ifstate = malloc (sizeof (struct ifstate));
+static ifstate_t new_ifstate (c2m_ctx_t c2m_ctx, int skip_p, int true_p, int else_p, pos_t if_pos) {
+  ifstate_t ifstate = c2mir_malloc (c2m_ctx, sizeof (struct ifstate));
 
   ifstate->skip_p = skip_p;
   ifstate->true_p = true_p;
@@ -2163,7 +2172,7 @@ static ifstate_t new_ifstate (int skip_p, int true_p, int else_p, pos_t if_pos) 
 static void pop_ifstate (c2m_ctx_t c2m_ctx) {
   pre_ctx_t pre_ctx = c2m_ctx->pre_ctx;
   ifstate_t ifstate = VARR_POP (ifstate_t, ifs);
-  free (ifstate);
+  MIR_free (c2m_alloc (c2m_ctx), ifstate);
 }
 
 static void pre_init (c2m_ctx_t c2m_ctx) {
@@ -2213,10 +2222,11 @@ static void pre_finish (c2m_ctx_t c2m_ctx) {
   }
   if (macro_call_stack != NULL) {
     while (VARR_LENGTH (macro_call_t, macro_call_stack) != 0)
-      free_macro_call (VARR_POP (macro_call_t, macro_call_stack));
+      free_macro_call (c2m_ctx, VARR_POP (macro_call_t, macro_call_stack));
     VARR_DESTROY (macro_call_t, macro_call_stack);
   }
-  free (c2m_ctx->pre_ctx);
+  MIR_free (c2m_alloc (c2m_ctx), c2m_ctx->pre_ctx);
+  c2m_ctx->pre_ctx = NULL;
 }
 
 static void add_include_stream (c2m_ctx_t c2m_ctx, const char *fname, const char *content,
@@ -2602,7 +2612,7 @@ static void pop_macro_call (c2m_ctx_t c2m_ctx) {
   fprintf (stderr, "finish call of macro %s\n", mc->macro->id->repr);
 #endif
   mc->macro->ignore_p = FALSE;
-  free_macro_call (mc);
+  free_macro_call (c2m_ctx, mc);
 }
 
 static void find_args (c2m_ctx_t c2m_ctx, macro_call_t mc) { /* we have just read a parenthesis */
@@ -3060,7 +3070,7 @@ static void process_directive (c2m_ctx_t c2m_ctx) {
       if (strcmp (t1->repr, "ifdef") == 0) skip_if_part_p = !skip_if_part_p;
       true_p = !skip_if_part_p;
     }
-    VARR_PUSH (ifstate_t, ifs, new_ifstate (skip_if_part_p, true_p, FALSE, t1->pos));
+    VARR_PUSH (ifstate_t, ifs, new_ifstate (c2m_ctx, skip_if_part_p, true_p, FALSE, t1->pos));
   } else if (strcmp (t->repr, "endif") == 0 || strcmp (t->repr, "else") == 0) {
     t1 = t;
     t = get_next_pptoken (c2m_ctx);
@@ -3094,7 +3104,7 @@ static void process_directive (c2m_ctx_t c2m_ctx) {
                && VARR_LAST (ifstate_t, ifs)->skip_p) {
       skip_if_part_p = true_p = TRUE;
       skip_nl (c2m_ctx, NULL, NULL);
-      VARR_PUSH (ifstate_t, ifs, new_ifstate (skip_if_part_p, true_p, FALSE, t->pos));
+      VARR_PUSH (ifstate_t, ifs, new_ifstate (c2m_ctx, skip_if_part_p, true_p, FALSE, t->pos));
     } else if (strcmp (t->repr, "elif") == 0 && VARR_LAST (ifstate_t, ifs)->true_p) {
       VARR_LAST (ifstate_t, ifs)->skip_p = skip_if_part_p = TRUE;
       skip_nl (c2m_ctx, NULL, NULL);
@@ -3107,7 +3117,7 @@ static void process_directive (c2m_ctx_t c2m_ctx) {
       true_p = val.uns_p ? val.u.u_val != 0 : val.u.i_val != 0;
       skip_if_part_p = !true_p;
       if (strcmp (t->repr, "if") == 0)
-        VARR_PUSH (ifstate_t, ifs, new_ifstate (skip_if_part_p, true_p, FALSE, t->pos));
+        VARR_PUSH (ifstate_t, ifs, new_ifstate (c2m_ctx, skip_if_part_p, true_p, FALSE, t->pos));
       else {
         VARR_LAST (ifstate_t, ifs)->skip_p = skip_if_part_p;
         VARR_LAST (ifstate_t, ifs)->true_p = true_p;
@@ -3579,7 +3589,6 @@ static struct val eval (c2m_ctx_t c2m_ctx, node_t tree) {
 }
 
 static macro_call_t try_param_macro_call (c2m_ctx_t c2m_ctx, macro_t m, token_t macro_id) {
-  MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
   pre_ctx_t pre_ctx = c2m_ctx->pre_ctx;
   macro_call_t mc;
   token_t t1 = get_next_pptoken (c2m_ctx), t2 = NULL;
@@ -3598,7 +3607,7 @@ static macro_call_t try_param_macro_call (c2m_ctx_t c2m_ctx, macro_t m, token_t 
     out_token (c2m_ctx, macro_id);
     return NULL;
   }
-  mc = new_macro_call (alloc, m, macro_id->pos);
+  mc = new_macro_call (c2m_ctx, m, macro_id->pos);
   find_args (c2m_ctx, mc);
   VARR_PUSH (macro_call_t, macro_call_stack, mc);
   return mc;
@@ -3615,7 +3624,6 @@ static macro_call_t try_param_macro_call (c2m_ctx_t c2m_ctx, macro_t m, token_t 
 #define PROP_NE "__builtin_prop_ne"
 
 static void processing (c2m_ctx_t c2m_ctx, int ignore_directive_p) {
-  MIR_alloc_t alloc = c2m_alloc (c2m_ctx);
   pre_ctx_t pre_ctx = c2m_ctx->pre_ctx;
   token_t t;
   struct macro macro_struct;
@@ -3777,7 +3785,7 @@ static void processing (c2m_ctx_t c2m_ctx, int ignore_directive_p) {
 #ifdef C2MIR_PREPRO_DEBUG
       fprintf (stderr, "# push back <EOR>\n");
 #endif
-      mc = new_macro_call (alloc, m, t->pos);
+      mc = new_macro_call (c2m_ctx, m, t->pos);
       add_tokens (mc->repl_buffer, m->replacement);
       copy_and_push_back (c2m_ctx, do_concat (c2m_ctx, mc->repl_buffer), mc->pos);
       m->ignore_p = TRUE;
@@ -5524,7 +5532,8 @@ static void parse_finish (c2m_ctx_t c2m_ctx) {
   pre_finish (c2m_ctx);
   tpname_finish (c2m_ctx);
   finish_streams (c2m_ctx);
-  free (c2m_ctx->parse_ctx);
+  MIR_free (c2m_alloc (c2m_ctx), c2m_ctx->parse_ctx);
+  c2m_ctx->parse_ctx = NULL;
 }
 
 #undef P
@@ -10142,7 +10151,8 @@ static void context_finish (c2m_ctx_t c2m_ctx) {
   if (case_tab != NULL) HTAB_DESTROY (case_t, case_tab);
   if (func_decls_for_allocation != NULL) VARR_DESTROY (decl_t, func_decls_for_allocation);
   if (possible_incomplete_decls != NULL) VARR_DESTROY (node_t, possible_incomplete_decls);
-  free (c2m_ctx->check_ctx);
+  MIR_free (c2m_alloc (c2m_ctx), c2m_ctx->check_ctx);
+  c2m_ctx->check_ctx = NULL;
 }
 
 /* ------------------------ Context Checker Finish ---------------------------- */
@@ -13787,7 +13797,8 @@ static void gen_finish (c2m_ctx_t c2m_ctx) {
   if (switch_cases != NULL) VARR_DESTROY (case_t, switch_cases);
   if (init_els != NULL) VARR_DESTROY (init_el_t, init_els);
   if (node_stack != NULL) VARR_DESTROY (node_t, node_stack);
-  free (c2m_ctx->gen_ctx);
+  MIR_free (c2m_alloc (c2m_ctx), c2m_ctx->gen_ctx);
+  c2m_ctx->gen_ctx = NULL;
 }
 
 static void gen_mir (c2m_ctx_t c2m_ctx, node_t r) {
