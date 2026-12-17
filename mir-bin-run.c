@@ -131,7 +131,7 @@ static lib_t std_libs[] = {{"C:\\Windows\\System32\\msvcrt.dll", NULL},
                            {"C:\\Windows\\System32\\ucrtbase.dll", NULL}};
 static const char *std_lib_dirs[] = {"C:\\Windows\\System32"};
 static const char *lib_suffix = ".dll";
-#define dlopen(n, f) LoadLibrary (n)
+#define dlopen(n, f) LoadLibraryA (n)
 #define dlclose(h) FreeLibrary (h)
 #define dlsym(h, s) GetProcAddress (h, s)
 #endif
