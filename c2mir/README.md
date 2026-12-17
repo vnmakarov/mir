@@ -145,8 +145,26 @@
     is given by parameter `source_name`.  Parameter `output_file` is
     analogous to one given by option `-o` of `c2m`.  Parameter ops is
     a pointer to a structure defining the compiler options:
-    * Member `message_file` defines where to report errors and
-      warnings.  If its value is NULL, there will be no any output
+    * Member `message_file` defines where to report errors, warnings,
+      and verbose messages.  If its value is NULL, no output is written
+      to a file (diagnostics can still be delivered to `console_log`).
+      Its output preserves the usual `c2m` diagnostic format
+    * Member `console_log`, if not NULL, is called for every error,
+      warning, syntax error, fatal error, and verbose message.  It is
+      called as `console_log (console_instance, type, pos, message, args)`
+      where `type` is one of `c2mir_log_verbose`, `c2mir_log_warning`,
+      `c2mir_log_error`, `c2mir_log_syntax_error`, or
+      `c2mir_log_fatal_error`, `pos` is a `const c2mir_pos *` source
+      position (NULL when no position applies), and `message` is a
+      printf-style format string with its `va_list args`.  The callback
+      formats the message itself (without a severity prefix or trailing
+      newline).  Copy any position or string data you retain; `pos`, its
+      `fname`, and `message` are only valid during the call.
+      `console_log` can be used instead of or together with `message_file`
+    * Member `console_instance` is passed as the first argument to
+      `console_log`
+    * Zero-initialize `c2mir_options` before setting its members (or
+      explicitly set `console_log` to NULL if it is not used)
     * Members `macro_commands_num` and `macro_commands` direct compiler as options `-D` and `-U` of `c2m`
     * Members `include_dirs_num` and `include_dirs` direct compiler as options `-I`
     * Members `debug_p`, `verbose_p`, `ignore_warnings_p`, `no_prepro_p`, `prepro_only_p`,
