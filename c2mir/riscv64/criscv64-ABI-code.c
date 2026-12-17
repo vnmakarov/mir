@@ -332,7 +332,7 @@ static void target_add_arg_proto (c2m_ctx_t c2m_ctx, const char *name, struct ty
 }
 
 static void target_add_call_arg_op (c2m_ctx_t c2m_ctx, struct type *arg_type,
-                                    target_arg_info_t *arg_info, op_t arg) {
+                                    target_arg_info_t *arg_info, op_t arg, int vararg_p) {
   gen_ctx_t gen_ctx = c2m_ctx->gen_ctx;
   MIR_context_t ctx = c2m_ctx->ctx;
   MIR_type_t type;
@@ -360,7 +360,7 @@ static void target_add_call_arg_op (c2m_ctx_t c2m_ctx, struct type *arg_type,
                MIR_new_mem_op (ctx, type, type_size (c2m_ctx, arg_type), arg.mir_op.u.reg, 0, 1));
     return;
   }
-  if (small_fp_struct_p (c2m_ctx, arg_type, &n, members)) {
+  if (!vararg_p && small_fp_struct_p (c2m_ctx, arg_type, &n, members)) {
     int n_fp = 0, n_int = 0;
     if (members[0].type == MIR_T_F || members[0].type == MIR_T_D)
       n_fp++;

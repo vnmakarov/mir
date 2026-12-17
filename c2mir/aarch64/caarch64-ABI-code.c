@@ -202,11 +202,11 @@ static void target_add_arg_proto (c2m_ctx_t c2m_ctx, const char *name, struct ty
 }
 
 static void target_add_call_arg_op (c2m_ctx_t c2m_ctx, struct type *arg_type,
-                                    target_arg_info_t *arg_info, op_t arg) {
+                                    target_arg_info_t *arg_info, op_t arg, int vararg_p) {
   gen_ctx_t gen_ctx = c2m_ctx->gen_ctx;
 
   if (arg_type->mode != TM_STRUCT && arg_type->mode != TM_UNION) {
-    simple_add_call_arg_op (c2m_ctx, arg_type, arg_info, arg);
+    simple_add_call_arg_op (c2m_ctx, arg_type, arg_info, arg, vararg_p);
     return;
   }
   assert (arg.mir_op.mode == MIR_OP_MEM);

@@ -11327,7 +11327,8 @@ static void MIR_UNUSED simple_add_arg_proto (c2m_ctx_t c2m_ctx, const char *name
 }
 
 static void MIR_UNUSED simple_add_call_arg_op (c2m_ctx_t c2m_ctx, struct type *arg_type,
-                                               void *arg_info MIR_UNUSED, op_t arg) {
+                                               void *arg_info MIR_UNUSED, op_t arg,
+                                               int vararg_p MIR_UNUSED) {
   gen_ctx_t gen_ctx = c2m_ctx->gen_ctx;
   MIR_type_t type;
 
@@ -11499,8 +11500,8 @@ static void target_add_arg_proto (c2m_ctx_t c2m_ctx, const char *name, struct ty
 }
 /* Add operands to call_ops which pass ARG of ARG_TYPE. */
 static void target_add_call_arg_op (c2m_ctx_t c2m_ctx, struct type *arg_type,
-                                    target_arg_info_t *arg_info, op_t arg) {
-  simple_add_call_arg_op (c2m_ctx, arg_type, arg_info, arg);
+                                    target_arg_info_t *arg_info, op_t arg, int vararg_p) {
+  simple_add_call_arg_op (c2m_ctx, arg_type, arg_info, arg, vararg_p);
 }
 /* Add code to gather aggregate arg with NAME, ARG_TYPE and PARAM_DECL passed by non-block args.
    Return true if it was the case.  */
@@ -13072,7 +13073,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
           t = promote_mir_int_type (t);
           op2 = promote (c2m_ctx, op2, t == MIR_T_F ? MIR_T_D : t, FALSE);
         }
-        target_add_call_arg_op (c2m_ctx, arg_type, &arg_info, op2);
+        target_add_call_arg_op (c2m_ctx, arg_type, &arg_info, op2, param == NULL);
         if (param != NULL) param = NL_NEXT (param);
       }
       call_insn = MIR_new_insn_arr (ctx,
