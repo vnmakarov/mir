@@ -580,7 +580,7 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
     0x0002b283, /* ld t0,0(t0) */
     0x000280e7, /* jalr	ra,0(t0) */
   };
-  size_t start, args_start, offset, sp_offset, arg_offset, align_pad;
+  size_t start, args_start, offset, sp_offset, arg_offset, align_pad, fixed_stack_slots;
   MIR_func_t func = func_item->u.func;
   uint32_t nargs = func->nargs, nres = func->nres;
   MIR_var_t *args = VARR_ADDR (MIR_var_t, func->vars);
@@ -588,6 +588,7 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
   VARR (uint8_t) * code, *code2;
   void *res;
   uint32_t pat, n_xregs, n_fregs, parts;
+  int skip_stack_p, seen_stack_p, mixed_order_p, pad_stack_p;
 
   assert (__SIZEOF_LONG_DOUBLE__ == 16);
   VARR_CREATE (uint8_t, code, ctx->alloc, 128);
@@ -596,16 +597,23 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
   push_insns (code, &sub_arg_sp, sizeof (sub_arg_sp)); /* sp -= <sp_offset> */
   sp_offset = 0;
   n_xregs = n_fregs = 0;
+  fixed_stack_slots = 0;
+  seen_stack_p = mixed_order_p = pad_stack_p = FALSE;
   for (size_t i = 0; i < nargs; i++) { /* args */
     type = args[i].type;
     if (MIR_blk_type_p (type) && (parts = (args[i].size + 7) / 8) <= 2) {
       if (type == MIR_T_BLK + 1 && n_xregs % 2 != 0) { /* Make even */
         sp_offset += 8;
         n_xregs = (n_xregs + 1) / 2 * 2;
+        if (n_xregs >= 8) pad_stack_p = TRUE;
       }
       for (uint32_t n = 0; n < parts; n++) {
         if (n_xregs < 8) {
+          if (seen_stack_p) mixed_order_p = TRUE;
           n_xregs++;
+        } else {
+          seen_stack_p = TRUE;
+          fixed_stack_slots++;
         }
         sp_offset += 8;
       }
@@ -615,18 +623,24 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
       if (type == MIR_T_LD && n_xregs % 2 != 0) { /* Make even */
         sp_offset += 8;
         n_xregs = (n_xregs + 1) / 2 * 2;
+        if (n_xregs >= 8) pad_stack_p = TRUE;
       }
       if (type != MIR_T_F && type != MIR_T_D && n_xregs < 8) {
+        if (seen_stack_p) mixed_order_p = TRUE;
         n_xregs++;
         sp_offset += 8;
         if (type == MIR_T_LD) {
+          if (seen_stack_p) mixed_order_p = TRUE;
           sp_offset += 8;
           n_xregs++;
         }
       } else if ((type == MIR_T_F || type == MIR_T_D) && n_fregs < 8) {
+        if (seen_stack_p) mixed_order_p = TRUE;
         sp_offset += 8;
         n_fregs++;
       } else {
+        seen_stack_p = TRUE;
+        fixed_stack_slots += type == MIR_T_LD ? 2 : 1;
         sp_offset += 8;
         if (type == MIR_T_LD) sp_offset += 8;
       }
@@ -634,6 +648,11 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
       MIR_get_error_func (ctx) (MIR_call_op_error, "wrong type of arg value");
     }
   }
+  /* If all fixed args consume GP regs and all reg args precede stack args, leave fixed stack args
+     in the caller area (immediately after saved reg args, followed by the overflow varargs).  */
+  skip_stack_p
+    = func->vararg_p && n_xregs == 8 && !mixed_order_p && !pad_stack_p && fixed_stack_slots != 0;
+  if (skip_stack_p) sp_offset -= fixed_stack_slots * 8;
   if (n_xregs < 8) sp_offset += 8 * (8 - n_xregs); /* saving rest of arg regs */
   align_pad = sp_offset % 16 != 0 ? 8 : 0;
   sp_offset += align_pad; /* align */
@@ -653,14 +672,17 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
           pat = sd_arg_pat | get_s_format_imm (sp_offset) | get_s_format_rs2 (n_xregs + a0_num);
           push_insns (code2, &pat, sizeof (pat));
           n_xregs++;
+          sp_offset += 8;
+        } else if (skip_stack_p) {
+          arg_offset += 8;
         } else {
           pat = ld_arg_temp_pat | get_i_format_imm (arg_offset);
           push_insns (code, &pat, sizeof (pat));
           arg_offset += 8;
           pat = st_arg_temp_pat | get_s_format_imm (sp_offset);
           push_insns (code, &pat, sizeof (pat));
+          sp_offset += 8;
         }
-        sp_offset += 8;
       }
     } else if ((MIR_T_I8 <= type && type <= MIR_T_U64) || type == MIR_T_P || type == MIR_T_F
                || type == MIR_T_D || type == MIR_T_LD || type == MIR_T_RBLK
@@ -686,6 +708,8 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
         push_insns (code2, &pat, sizeof (pat));
         sp_offset += 8;
         n_fregs++;
+      } else if (skip_stack_p) {
+        arg_offset += type == MIR_T_LD ? 16 : 8;
       } else {
         pat = ld_arg_temp_pat | get_i_format_imm (arg_offset);
         push_insns (code, &pat, sizeof (pat));
