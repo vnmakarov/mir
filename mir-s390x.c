@@ -251,10 +251,11 @@ void *va_arg_builtin (void *p, uint64_t t) {
   return a;
 }
 
-void va_block_arg_builtin (void *res, void *p, size_t s, uint64_t ncase MIR_UNUSED) {
+void va_block_arg_builtin (void *res, void *p, size_t s, uint64_t ncase) {
   char *a = va_arg_builtin (p, MIR_T_I64);
-  /* Small aggregates are passed aligned by value in a gp slot, larger ones by address.  */
-  if (s <= 8)
+  /* ncase 1 marks a small reg-aggregate passed by value in a gp slot, all other blocks are
+     passed by address.  */
+  if (ncase == 1)
     a += 8 - s;
   else
     a = *(char **) a;

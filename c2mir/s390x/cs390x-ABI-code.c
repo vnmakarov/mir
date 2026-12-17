@@ -55,9 +55,9 @@ static void gen_reg_aggregate (c2m_ctx_t c2m_ctx, struct type *type, MIR_op_t va
                    MIR_new_insn (ctx, MIR_MOV, load_p ? var_op : agg_op, load_p ? agg_op : var_op));
 }
 
-static MIR_type_t target_get_blk_type (c2m_ctx_t c2m_ctx MIR_UNUSED,
-                                       struct type *arg_type MIR_UNUSED) {
-  return MIR_T_BLK; /* one BLK is enough */
+static MIR_type_t target_get_blk_type (c2m_ctx_t c2m_ctx, struct type *arg_type) {
+  /* BLK+1 tells va_block_arg_builtin the aggregate is passed by value.  */
+  return MIR_T_BLK + (reg_aggregate_p (c2m_ctx, arg_type) ? 1 : 0);
 }
 
 static void target_add_arg_proto (c2m_ctx_t c2m_ctx, const char *name, struct type *arg_type,
