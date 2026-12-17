@@ -717,7 +717,7 @@ static void target_machinize (gen_ctx_t gen_ctx) {
       } else {
         gen_mov (gen_ctx, anchor, MIR_MOV, _MIR_new_var_op (ctx, R1_HARD_REG),
                  _MIR_new_var_mem_op (ctx, MIR_T_I64, disp, prev_sp_reg, MIR_NON_VAR, 1));
-        gen_mov (gen_ctx, anchor, MIR_MOV, arg_var_op,
+        gen_mov (gen_ctx, anchor, MIR_LDMOV, arg_var_op,
                  _MIR_new_var_mem_op (ctx, MIR_T_LD, 0, R1_HARD_REG, MIR_NON_VAR, 1));
       }
       disp += 8;
