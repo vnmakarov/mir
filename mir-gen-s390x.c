@@ -374,7 +374,9 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
     }
   }
   ld_n_iregs = n_iregs = n_fregs = 0;
-  blk_ld_value_disp = param_mem_size;
+  /* The args loop passed the LD result address at the start of the ld
+     value area, which follows the (func-wide) param area.  */
+  blk_ld_value_disp = param_save_area_size;
   for (size_t i = 0; i < proto->nres; i++) {
     ret_op = call_insn->ops[i + 2];
     gen_assert (ret_op.mode == MIR_OP_VAR);
@@ -2050,7 +2052,7 @@ static void out_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, const char *replacemen
       case 'Q': {
         int64_t size = S390X_STACK_HEADER_SIZE + param_save_area_size + blk_ld_value_save_area_size;
         gen_assert (d < 0 && dh < 0 && int20_p (size));
-        d = (size) &0xfff;
+        d = (size) & 0xfff;
         dh = ((size) >> 12) & 0xff;
         if (dh == 0) dh = -1;
         break;

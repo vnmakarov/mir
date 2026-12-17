@@ -252,7 +252,12 @@ void *va_arg_builtin (void *p, uint64_t t) {
 }
 
 void va_block_arg_builtin (void *res, void *p, size_t s, uint64_t ncase MIR_UNUSED) {
-  void *a = *(void **) va_arg_builtin (p, MIR_T_I64);
+  char *a = va_arg_builtin (p, MIR_T_I64);
+  /* Small aggregates are passed aligned by value in a gp slot, larger ones by address.  */
+  if (s <= 8)
+    a += 8 - s;
+  else
+    a = *(char **) a;
   if (res != NULL) memcpy (res, a, s);
 }
 
