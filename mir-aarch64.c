@@ -599,26 +599,67 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
     0x910003e9, /* mov x9,sp */
     0xd10003ff, /* sub sp, sp, <frame size:10-21> # non-varg */
   };
+  size_t total_named_size, stack_named_size, reg_named_size, frame_data_size;
 
   assert (__SIZEOF_LONG_DOUBLE__ == 8);
   push_insns (code, arg_mov_start_pat, sizeof (arg_mov_start_pat));
-  sp_offset = 0;
+  /* Lay out the named args in a contiguous area ending right before the caller's overflow varargs
+     (which start after the stack-passed named args in the outgoing arg area).  Reg-passed named
+     args are stored in this shim's frame just below the outgoing arg area; stack-passed named args
+     overwrite themselves in place.  */
+  total_named_size = stack_named_size = 0;
+  n_xregs = n_vregs = 0;
   for (size_t i = 0; i < func->nargs; i++) { /* args */
+    size_t size = VARR_GET (MIR_var_t, func->vars, i).size, hfa_n;
+
     type = VARR_GET (MIR_var_t, func->vars, i).type;
-    if (target_hfa_members (type, VARR_GET (MIR_var_t, func->vars, i).size) != 0) {
-      sp_offset += target_hfa_stack_size (type, VARR_GET (MIR_var_t, func->vars, i).size);
+    if ((hfa_n = target_hfa_members (type, size)) != 0) {
+      size_t stack_size = target_hfa_stack_size (type, size);
+
+      if (n_vregs + hfa_n <= 8) {
+        n_vregs += hfa_n;
+      } else {
+        n_vregs = 8;
+        stack_named_size += stack_size;
+      }
+      total_named_size += stack_size;
       continue;
     }
-    if (MIR_blk_type_p (type)
-        && (qwords = (VARR_GET (MIR_var_t, func->vars, i).size + 7) / 8) <= 2) {
+    if (MIR_blk_type_p (type) && (qwords = (size + 7) / 8) <= 2) {
       /* passing by one or two qwords */
-      sp_offset += 8 * qwords;
+      if (n_xregs + qwords <= 8) {
+        n_xregs += qwords;
+      } else {
+        n_xregs += qwords;
+        stack_named_size += 8 * qwords;
+      }
+      total_named_size += 8 * qwords;
       continue;
     }
-    sp_offset += 8;
+    if ((MIR_T_I8 <= type && type <= MIR_T_U64) || type == MIR_T_P || type == MIR_T_RBLK
+        || MIR_blk_type_p (type)) {
+      if (type == MIR_T_RBLK && i == 0) {
+        /* x8 - hidden result address */
+      } else if (n_xregs < 8) {
+        n_xregs++;
+      } else {
+        stack_named_size += 8;
+      }
+    } else if (type == MIR_T_F || type == MIR_T_D || type == MIR_T_LD) {
+      if (n_vregs < 8) {
+        n_vregs++;
+      } else {
+        stack_named_size += 8;
+      }
+    } else {
+      MIR_get_error_func (ctx) (MIR_call_op_error, "wrong type of arg value");
+    }
+    total_named_size += 8;
   }
-  imm = sp_offset % 16;
-  sp_offset = imm == 0 ? 0 : 8;
+  reg_named_size = total_named_size - stack_named_size;
+  frame_data_size = (reg_named_size + 15) / 16 * 16;
+  imm = (int) (frame_data_size - reg_named_size); /* padding before named args */
+  sp_offset = imm;
   stack_arg_sp_offset = 0;
   n_xregs = n_vregs = 0;
   for (size_t i = 0; i < func->nargs; i++) { /* args */
@@ -673,6 +714,7 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
           stack_arg_sp_offset += 8;
           sp_offset += 8;
         }
+        n_xregs += qwords;
       }
       continue;
     }
@@ -715,8 +757,8 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
   }
   pat = add_x2_sp | (imm << 10);
   push_insns (code, &pat, sizeof (pat));
-  sp_offset = (sp_offset + 15) / 16 * 16;
-  ((uint32_t *) VARR_ADDR (uint8_t, code))[1] |= sp_offset << 10;
+  ((uint32_t *) VARR_ADDR (uint8_t, code))[1] |= (uint32_t) frame_data_size << 10;
+  sp_offset = (int) frame_data_size; /* shim_end uses it to restore sp */
   push_insns (code, &save_x19_pat, sizeof (save_x19_pat));
 #else
   static const uint32_t set_gr_offs = 0x128007e9;    /* mov w9, #-64 # gr_offs */
