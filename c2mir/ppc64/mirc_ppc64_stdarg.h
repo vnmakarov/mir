@@ -13,7 +13,7 @@ static char stdarg_str[]
     "#define va_start(ap, param) __builtin_va_start (ap)\n"
     "#define va_arg(ap, type) __builtin_va_arg(ap, (type *) 0)\n"
     "#define va_end(ap) 0\n"
-    "#define va_copy(dest, src) ((dest) = (src))\n"
+    "#define va_copy(dest, src) ((dest)[0] = (src)[0])\n"
     "\n"
     "/* For standard headers of a GNU system: */\n"
     "#ifndef __GNUC_VA_LIST\n"
