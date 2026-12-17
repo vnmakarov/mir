@@ -926,8 +926,9 @@ void MIR_code_finish (MIR_context_t ctx) {
 }
 
 void MIR_finish (MIR_context_t ctx) {
-  MIR_other_finish (ctx);
+  /* Free the code first so an unfinished func/module error still releases it, as before.  */
   MIR_code_finish (ctx);
+  MIR_other_finish (ctx);
   MIR_free (ctx->alloc, ctx);
   ctx = NULL;
 }

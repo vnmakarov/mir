@@ -33,13 +33,13 @@ static caller_t gen_caller (MIR_context_t ctx) {
   MIR_load_module (ctx, m);
   MIR_gen_init (ctx);
   MIR_link (ctx, MIR_set_gen_interface, NULL);
-  return (caller_t) MIR_gen (ctx, func);
+  return (caller_t) func->addr;
 }
 
 int main (void) {
   MIR_context_t ctx;
   caller_t fun;
-  int64_t res1, res2;
+  int64_t res1, res2, res3;
 
   /* Free the MIR representation, run the code, then free the rest.  */
   ctx = MIR_init ();
@@ -60,6 +60,16 @@ int main (void) {
   MIR_code_finish (ctx); /* no-op */
   MIR_finish (ctx);
 
-  fprintf (stderr, "caller (5) -> %ld, caller (10) -> %ld\n", (long) res1, (long) res2);
-  return res1 == 16 && res2 == 26 ? 0 : 1;
+  /* MIR_code_finish before MIR_other_finish.  */
+  ctx = MIR_init ();
+  fun = gen_caller (ctx);
+  MIR_gen_finish (ctx);
+  res3 = fun (7);
+  MIR_code_finish (ctx);
+  MIR_code_finish (ctx); /* no-op */
+  MIR_finish (ctx);
+
+  fprintf (stderr, "caller (5) -> %ld, caller (10) -> %ld, caller (7) -> %ld\n", (long) res1,
+           (long) res2, (long) res3);
+  return res1 == 16 && res2 == 26 && res3 == 20 ? 0 : 1;
 }
