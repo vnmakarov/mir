@@ -878,7 +878,11 @@ static void remove_all_modules (MIR_context_t ctx) {
   remove_module (ctx, &environment_module, FALSE);
 }
 
-void MIR_finish (MIR_context_t ctx) {
+/* Free everything in CTX except the generated machine code, so the code can
+   still be executed after the MIR representation is gone.  See MIR.md for
+   what can be called afterwards.  */
+void MIR_other_finish (MIR_context_t ctx) {
+  if (ctx->string_ctx == NULL) return; /* already called */
   interp_finish (ctx);
   remove_all_modules (ctx);
   HTAB_DESTROY (MIR_item_t, module_item_tab);
@@ -903,7 +907,6 @@ void MIR_finish (MIR_context_t ctx) {
   string_finish (ctx->alloc, &aliases, &alias_tab);
   simplify_finish (ctx);
   VARR_DESTROY (size_t, insn_nops);
-  code_finish (ctx);
   hard_reg_name_finish (ctx);
   if (curr_func != NULL)
     MIR_get_error_func (ctx) (MIR_finish_error, "finish when function %s is not finished",
@@ -913,6 +916,18 @@ void MIR_finish (MIR_context_t ctx) {
                               curr_module->name);
   MIR_free (ctx->alloc, ctx->string_ctx);
   MIR_free (ctx->alloc, ctx->alias_ctx);
+  ctx->string_ctx = NULL;
+  ctx->alias_ctx = NULL;
+}
+
+/* Free the generated machine code of CTX.  */
+void MIR_code_finish (MIR_context_t ctx) {
+  if (ctx->machine_code_ctx != NULL) code_finish (ctx);
+}
+
+void MIR_finish (MIR_context_t ctx) {
+  MIR_other_finish (ctx);
+  MIR_code_finish (ctx);
   MIR_free (ctx->alloc, ctx);
   ctx = NULL;
 }

@@ -19,6 +19,15 @@
    * MIR program consists of MIR **modules**
    * To start work with MIR program, you should first call API function `MIR_init` / `MIR_init2`
    * API function `MIR_finish (MIR_context_t ctx)` should be called last.  It frees all internal data used to work with MIR program and all IR (insns, functions, items, and modules) created in this context
+   * `MIR_finish` is `MIR_other_finish` followed by `MIR_code_finish` and freeing the context itself.
+     You can call the two functions separately to free the MIR representation while still running the generated code:
+     * API function `MIR_other_finish (MIR_context_t ctx)` frees everything `MIR_finish` frees except the generated
+       machine code and the context.  Call it after `MIR_gen_finish`, when all the functions you will run are generated
+       (no lazy generation or interpretation).  Generated code must not use data of the context (e.g. data, bss, or
+       string items), as they are freed too
+     * API function `MIR_code_finish (MIR_context_t ctx)` frees the generated machine code
+     * After either of them, only `MIR_other_finish`, `MIR_code_finish`, and `MIR_finish` can be called with the context.
+       Calling a function a second time does nothing
    * API function `MIR_output (MIR_context_t ctx, FILE *f)` outputs MIR textual representation of the program into given file
    * API function `MIR_scan_string (MIR_context_t ctx, const char *str)` reads textual MIR representation given by a string
    * API functions `MIR_write (MIR_context_t ctx, FILE *f)` and
