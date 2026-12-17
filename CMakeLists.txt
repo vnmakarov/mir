@@ -255,3 +255,10 @@ target_include_directories(c2mir_log_test PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(c2mir_log_test mir)
 add_test(c2mir-log-test c2mir_log_test)
 
+# ------------------ lazy generation test -------------------
+
+add_executable (lazy_gen_test "mir-tests/lazy-gen-test.c")
+target_include_directories(lazy_gen_test PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(lazy_gen_test mir)
+add_test(lazy-gen-test lazy_gen_test)
+
