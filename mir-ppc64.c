@@ -432,7 +432,7 @@ void *_MIR_get_interp_shim (MIR_context_t ctx, MIR_item_t func_item, void *handl
       } else if (n_gpregs < 8) {
         ppc64_gen_st (code, n_gpregs + 3, 1, disp, MIR_T_I64);
       } else if (type == MIR_T_F || type == MIR_T_D || type == MIR_T_LD) {
-        ppc64_gen_ld (code, 0, caller_r1, param_offset + (type == MIR_T_F ? 4 : 0), type);
+        ppc64_gen_ld (code, 0, caller_r1, param_offset, MIR_T_D);
         ppc64_gen_st (code, 0, 1, disp, MIR_T_D);
         if (type == MIR_T_LD) {
           ppc64_gen_ld (code, 0, caller_r1, param_offset + 8, MIR_T_D);

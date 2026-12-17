@@ -258,11 +258,17 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
                                  : MIR_LDMOV,  // ???
                arg_reg_op, arg_op);
       call_insn->ops[i] = arg_reg_op;
+      if (type == MIR_T_LD && n_fregs == 12) {
+        /* Only f13 is left: pass the first half in f13 and the second half on stack.  */
+        mem_op = _MIR_new_var_mem_op (ctx, MIR_T_LD, mem_size + PPC64_STACK_HEADER_SIZE,
+                                      SP_HARD_REG, MIR_NON_VAR, 1);
+        gen_mov (gen_ctx, call_insn, MIR_LDMOV, mem_op, arg_reg_op);
+      }
       if (vararg_p) {                                             // ??? dead insns
-        if (n_iregs >= 8 || (type == MIR_T_LD && n_iregs == 7)) { /* store in memory too */
+        if ((n_iregs >= 8 || (type == MIR_T_LD && n_iregs == 7))
+            && !(type == MIR_T_LD && n_fregs == 12)) { /* store in memory too */
           mem_op = _MIR_new_var_mem_op (ctx, mem_type, mem_size + PPC64_STACK_HEADER_SIZE,
                                         SP_HARD_REG, MIR_NON_VAR, 1);
-          gen_assert (n_fregs < 12);
           gen_mov (gen_ctx, call_insn, type == MIR_T_LD ? MIR_LDMOV : MIR_DMOV, mem_op, arg_reg_op);
         }
         if (n_iregs < 8) { /* load into gp reg too */
@@ -277,6 +283,7 @@ static void machinize_call (gen_ctx_t gen_ctx, MIR_insn_t call_insn) {
             mem_op = _MIR_new_var_mem_op (ctx, mem_type, -8, SP_HARD_REG, MIR_NON_VAR, 1);
             gen_mov (gen_ctx, call_insn, MIR_MOV, _MIR_new_var_op (ctx, R3_HARD_REG + n_iregs + 1),
                      mem_op);
+            setup_call_hard_reg_args (gen_ctx, call_insn, R3_HARD_REG + n_iregs + 1);
           }
         }
       }
