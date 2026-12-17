@@ -248,3 +248,10 @@ add_test(mir2c-test mir2c_test)
 
 add_test(c2mir-simple-test c2m -v ${PROJECT_SOURCE_DIR}/sieve.c -ei)
 
+# ------------------ c2mir log test -------------------------
+
+add_executable (c2mir_log_test "mir-tests/c2mir-log-test.c")
+target_include_directories(c2mir_log_test PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(c2mir_log_test mir)
+add_test(c2mir-log-test c2mir_log_test)
+

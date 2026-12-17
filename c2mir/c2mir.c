@@ -61,7 +61,7 @@ typedef enum {
 
 DEF_VARR (char);
 
-#define pos_t c2mir_pos
+typedef c2mir_pos pos_t;
 static const pos_t no_pos = {NULL, -1, -1};
 
 typedef struct c2m_ctx *c2m_ctx_t;
@@ -142,7 +142,7 @@ struct c2m_ctx {
   VARR (char_ptr_t) * headers;
   VARR (char_ptr_t) * system_headers;
   const char **header_dirs, **system_header_dirs;
-  void (*error_func) (c2m_ctx_t, C_error_code_t code, const char *message);
+  void (*error_func) (c2m_ctx_t, C_error_code_t code, const char *format, ...);
   VARR (void_ptr_t) * reg_memory;
   VARR (stream_t) * streams; /* stack of streams */
   stream_t cs, eof_s;        /* current stream and stream corresponding the last EOF */
@@ -205,7 +205,7 @@ static inline c2m_ctx_t *c2m_ctx_loc (MIR_context_t ctx) {
 }
 
 static void alloc_error (c2m_ctx_t c2m_ctx, const char *message) {
-  error_func (c2m_ctx, C_alloc_error, message);
+  error_func (c2m_ctx, C_alloc_error, "%s", message);
 }
 
 static const int max_nested_includes = 32;
@@ -887,7 +887,7 @@ static const char *get_token_name (c2m_ctx_t c2m_ctx, int token_code) {
   case T_DOTS: return "...";
   default:
     if ((s = str_find_by_key (c2m_ctx, token_code)) != NULL) return s;
-    if (token_code < 256 && isprint (token_code))
+    if (token_code >= 0 && token_code < 256 && isprint (token_code))
       sprintf (temp_str_buff, "%c", token_code);
     else
       sprintf (temp_str_buff, "%d", token_code);
@@ -895,33 +895,31 @@ static const char *get_token_name (c2m_ctx_t c2m_ctx, int token_code) {
   }
 }
 
-static int log_message (c2m_ctx_t c2m_ctx, c2mir_log_type type, pos_t *pos, const char *message, va_list args) {
-  int logged = 0;
+static void log_message (c2m_ctx_t c2m_ctx, c2mir_log_type type, const pos_t *pos,
+                         const char *message, va_list args) {
   FILE *f;
   if ((f = c2m_options->message_file) != NULL) {
-    if (pos && pos->lno >= 0) {
-      fprintf (f, "%s: %d:%d: ", pos->fname, pos->lno, pos->ln_pos);
-    }
-    switch (type) {
-      case log_warning: fprintf (f, "warning: "); break;
-      case log_error: fprintf (f, "error: "); break;
-      case log_fatal_error: fprintf (f, "fatal error: "); break;
-    }
-    vfprintf (f, message, args);
+    va_list f_args;
+    va_copy (f_args, args);
+    if (pos != NULL && pos->lno >= 0) fprintf (f, "%s:%d:%d: ", pos->fname, pos->lno, pos->ln_pos);
+    if (type == c2mir_log_warning) fprintf (f, "warning -- ");
+    vfprintf (f, message, f_args);
     fprintf (f, "\n");
-    logged++;
+    va_end (f_args);
   }
-  if (c2m_options->console_log) {
-    c2m_options->console_log (c2m_options->console_instance, type, pos, message, args);
-    logged++;
+  if (c2m_options->console_log != NULL) {
+    va_list cb_args;
+    va_copy (cb_args, args);
+    c2m_options->console_log (c2m_options->console_instance, type, pos, message, cb_args);
+    va_end (cb_args);
   }
-  return logged;
 }
 
-static void fatal_error (c2m_ctx_t c2m_ctx, C_error_code_t code MIR_UNUSED, const char *format, ...) {
+static void fatal_error (c2m_ctx_t c2m_ctx, C_error_code_t code MIR_UNUSED, const char *format,
+                         ...) {
   va_list args;
   va_start (args, format);
-  log_message (c2m_ctx, log_fatal_error, NULL, format, args);
+  log_message (c2m_ctx, c2mir_log_fatal_error, NULL, format, args);
   va_end (args);
   longjmp (c2m_ctx->env, 1);
 }
@@ -930,7 +928,7 @@ static void syntax_error_core (c2m_ctx_t c2m_ctx, pos_t pos, const char *format,
   n_errors++;
   va_list args;
   va_start (args, format);
-  log_message (c2m_ctx, log_syntax_error, &pos, format, args);
+  log_message (c2m_ctx, c2mir_log_syntax_error, &pos, format, args);
   va_end (args);
 }
 
@@ -938,7 +936,7 @@ static void error (c2m_ctx_t c2m_ctx, pos_t pos, const char *format, ...) {
   n_errors++;
   va_list args;
   va_start (args, format);
-  log_message (c2m_ctx, log_error, &pos, format, args);
+  log_message (c2m_ctx, c2mir_log_error, &pos, format, args);
   va_end (args);
 }
 
@@ -947,7 +945,7 @@ static void warning (c2m_ctx_t c2m_ctx, pos_t pos, const char *format, ...) {
   if (c2m_options->ignore_warnings_p) return;
   va_list args;
   va_start (args, format);
-  log_message (c2m_ctx, log_warning, &pos, format, args);
+  log_message (c2m_ctx, c2mir_log_warning, &pos, format, args);
   va_end (args);
 }
 
@@ -955,7 +953,7 @@ static void verbose (c2m_ctx_t c2m_ctx, const char *format, ...) {
   if (c2m_options->verbose_p) {
     va_list args;
     va_start (args, format);
-    log_message (c2m_ctx, log_verbose, NULL, format, args);
+    log_message (c2m_ctx, c2mir_log_verbose, NULL, format, args);
     va_end (args);
   }
 }
@@ -1621,8 +1619,7 @@ static token_t get_next_pptoken_1 (c2m_ctx_t c2m_ctx, int header_p) {
       cs = VARR_LAST (stream_t, streams);
       if (cs->f == NULL && cs->fname != NULL && !string_stream_p (cs)) {
         if ((cs->f = fopen (cs->fname, "rb")) == NULL) {
-          if (c2m_options->message_file != NULL)
-            fprintf (c2m_options->message_file, "cannot reopen file %s -- good bye\n", cs->fname);
+          error (c2m_ctx, no_pos, "cannot reopen file %s -- good bye", cs->fname);
           longjmp (c2m_ctx->env, 1);  // ???
         }
         fsetpos (cs->f, &cs->fpos);
@@ -2281,7 +2278,7 @@ static void add_include_stream (c2m_ctx_t c2m_ctx, const char *fname, const char
 }
 
 static void skip_nl (c2m_ctx_t c2m_ctx, token_t t,
-  VARR (token_t) * buffer) { /* skip until new line */
+                     VARR (token_t) * buffer) { /* skip until new line */
   if (t == NULL) t = get_next_pptoken (c2m_ctx);
   for (; t->code != '\n' && t->code != T_EOU; t = get_next_pptoken (c2m_ctx))  // ??>
     if (buffer != NULL) VARR_PUSH (token_t, buffer, t);
@@ -3949,9 +3946,8 @@ static void pre (c2m_ctx_t c2m_ctx) {
     }
   }
   pre_out_token_func (c2m_ctx, NULL);
-  if (c2m_options->verbose_p && c2m_options->message_file != NULL)
-    fprintf (c2m_options->message_file, "    preprocessor tokens -- %lu, parse tokens -- %lu\n",
-             pptokens_num, (unsigned long) VARR_LENGTH (token_t, recorded_tokens));
+  verbose (c2m_ctx, "    preprocessor tokens -- %lu, parse tokens -- %lu",
+           (unsigned long) pptokens_num, (unsigned long) VARR_LENGTH (token_t, recorded_tokens));
 }
 
 /* ------------------------- Preprocessor End ------------------------------ */
@@ -4008,30 +4004,10 @@ static void record_stop (c2m_ctx_t c2m_ctx, size_t mark, int restore_p) {
 
 static void syntax_error (c2m_ctx_t c2m_ctx, const char *expected_name) {
   parse_ctx_t parse_ctx = c2m_ctx->parse_ctx;
-
-  /*
-  FILE *f;
-  if ((f = c2m_options->message_file) == NULL) return;
-  print_pos (f, curr_token->pos, TRUE);
-  fprintf (f, "syntax error on %s", get_token_name (c2m_ctx, curr_token->code));
-  fprintf (f, " (expected '%s'):", expected_name);
-#if 0
-  {
-    static const int context_len = 5;
-
-    for (int i = 0; i < context_len && curr_token->code != T_EOFILE; i++) {
-      fprintf (f, " %s", curr_token->repr);
-    }
-  }
-#endif
-  fprintf (f, "\n");
-  */
-
   const char *token_name = get_token_name (c2m_ctx, curr_token->code);
-  const char *format;
-  if (expected_name[0]) format = "syntax error on %s (expected '%s')";
-  else format = "syntax error on %s";
-  syntax_error_core (c2m_ctx, curr_token->pos, format, token_name, expected_name);
+
+  syntax_error_core (c2m_ctx, curr_token->pos, "syntax error on %s (expected '%s'):", token_name,
+                     expected_name);
 }
 
 static int tpname_eq (tpname_t tpname1, tpname_t tpname2, void *arg MIR_UNUSED) {
@@ -4444,8 +4420,7 @@ static node_t try_attr_spec (c2m_ctx_t c2m_ctx, pos_t pos, node_t *asm_part) {
       /*warning (c2m_ctx, pos, "GCC attributes are not implemented -- ignoring them")*/
     }
     node_t r2;
-    while ((r2 = TRY (attr_spec)) != err_node)
-      op_flat_append (c2m_ctx, r, r2);
+    while ((r2 = TRY (attr_spec)) != err_node) op_flat_append (c2m_ctx, r, r2);
   }
   return r;
 }
@@ -5910,8 +5885,8 @@ struct decl_spec {
   unsigned int typedef_p : 1, extern_p : 1, static_p : 1;
   unsigned int auto_p : 1, register_p : 1, thread_local_p : 1;
   unsigned int inline_p : 1, always_inline_p : 1, no_return_p : 1; /* func specifiers  */
-  int align;                                  // negative value means undefined
-  node_t align_node;                          //  strictest valid N_ALIGNAS node
+  int align;                                                       // negative value means undefined
+  node_t align_node;    //  strictest valid N_ALIGNAS node
   node_code_t linkage;  // N_IGNORE - none, N_STATIC - internal, N_EXTERN - external
   struct type *type;
 };
@@ -8021,11 +7996,10 @@ static void create_decl (c2m_ctx_t c2m_ctx, node_t scope, node_t decl_node,
     if (scope != top_scope && decl->decl_spec.linkage == N_EXTERN)
       def_symbol (c2m_ctx, S_REGULAR, id, top_scope, decl_node, N_EXTERN);
     if (func_p && decl->decl_spec.thread_local_p) {
-      error (c2m_ctx, POS (id), "thread local function declaration");
-      if (c2m_options->message_file != NULL) {
-        if (id->code != N_IGNORE) fprintf (c2m_options->message_file, " of %s", id->u.s.s);
-        fprintf (c2m_options->message_file, "\n");
-      }
+      if (id->code != N_IGNORE)
+        error (c2m_ctx, POS (id), "thread local function declaration of %s", id->u.s.s);
+      else
+        error (c2m_ctx, POS (id), "thread local function declaration");
     }
   }
   if (initializer == NULL || initializer->code == N_IGNORE) return;
@@ -11974,7 +11948,7 @@ static MIR_item_t get_string_data (c2m_ctx_t c2m_ctx, node_t n) {
 
   _MIR_get_temp_item_name (ctx, module, buff, sizeof (buff));
   if (n->code == N_STR) {
-    data = MIR_new_string_data (ctx, buff, (MIR_str_t) {n->u.s.len, n->u.s.s});
+    data = MIR_new_string_data (ctx, buff, (MIR_str_t){n->u.s.len, n->u.s.s});
   } else {
     assert (n->code == N_STR16 || n->code == N_STR32);
     if (n->code == N_STR16) {
@@ -12345,9 +12319,10 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
   case N_STR16:
   case N_STR32: res = new_op (NULL, MIR_new_ref_op (ctx, get_string_data (c2m_ctx, r))); break;
   case N_STR:
-    res = new_op (NULL, MIR_new_str_op (ctx, (MIR_str_t) {r->u.s.len,
-                                                          r->u.s.s}));  //???what to do with decl
-                                                                        // and str in initializer
+    res
+      = new_op (NULL,
+                MIR_new_str_op (ctx, (MIR_str_t){r->u.s.len, r->u.s.s}));  //???what to do with decl
+                                                                           // and str in initializer
     break;
   case N_COMMA:
     gen (c2m_ctx, NL_HEAD (r->u.ops), NULL, NULL, FALSE, NULL, NULL);
@@ -12882,7 +12857,8 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     int prop_set_p = call_expr->builtin_call_p && strcmp (func->u.s.s, PROP_SET) == 0;
     int prop_eq_p = call_expr->builtin_call_p && strcmp (func->u.s.s, PROP_EQ) == 0;
     int prop_ne_p = call_expr->builtin_call_p && strcmp (func->u.s.s, PROP_NE) == 0;
-    int builtin_call_p = alloca_p || va_arg_p || va_start_p, inline_p = FALSE, always_inline_p = FALSE;
+    int builtin_call_p = alloca_p || va_arg_p || va_start_p, inline_p = FALSE,
+        always_inline_p = FALSE;
     node_t block = NL_EL (curr_func_def->u.ops, 3);
     struct node_scope *ns = block->attr;
     target_arg_info_t arg_info;
@@ -14329,8 +14305,7 @@ static int check_id_p (c2m_ctx_t c2m_ctx, const char *str) {
         break;
       }
   }
-  if (!ok_p && c2m_options->message_file != NULL)
-    fprintf (c2m_options->message_file, "macro name %s is not an identifier\n", str);
+  if (!ok_p) error (c2m_ctx, no_pos, "macro name %s is not an identifier", str);
   return ok_p;
 }
 
@@ -14358,9 +14333,8 @@ static void define_cmd_macro (c2m_ctx_t c2m_ctx, const char *name, const char *d
   if (check_id_p (c2m_ctx, id->repr)) {
     macro.id = id;
     if (HTAB_DO (macro_t, macro_tab, &macro, HTAB_FIND, tab_m)) {
-      if (!replacement_eq_p (tab_m->replacement, repl) && c2m_options->message_file != NULL)
-        fprintf (c2m_options->message_file,
-                 "warning -- redefinition of macro %s on the command line\n", id->repr);
+      if (!replacement_eq_p (tab_m->replacement, repl))
+        warning (c2m_ctx, no_pos, "redefinition of macro %s on the command line", id->repr);
       HTAB_DO (macro_t, macro_tab, &macro, HTAB_DELETE, tab_m);
     }
     new_macro (c2m_ctx, macro.id, NULL, repl);
@@ -14448,24 +14422,24 @@ int c2mir_compile (MIR_context_t ctx, struct c2mir_options *ops, int (*getc_func
     return 0;
   }
   compile_init (c2m_ctx, ops, getc_func, getc_data);
-  verbose (c2m_ctx, "C2MIR init end           -- %.0f usec\n", real_usec_time () - start_time);
+  verbose (c2m_ctx, "C2MIR init end           -- %.0f usec", real_usec_time () - start_time);
   add_stream (c2m_ctx, NULL, source_name, top_level_getc);
   if (!c2m_options->no_prepro_p) add_standard_includes (c2m_ctx);
   pre (c2m_ctx);
-  verbose (c2m_ctx, "C2MIR preprocessor end    -- %.0f usec\n", real_usec_time () - start_time);
+  verbose (c2m_ctx, "C2MIR preprocessor end    -- %.0f usec", real_usec_time () - start_time);
   if (!c2m_options->prepro_only_p) {
     r = parse (c2m_ctx);
-    verbose (c2m_ctx, "C2MIR parser end          -- %.0f usec\n", real_usec_time () - start_time);
-    if (n_errors) verbose (c2m_ctx, "parser - FAIL\n");
+    verbose (c2m_ctx, "C2MIR parser end          -- %.0f usec", real_usec_time () - start_time);
+    if (n_errors) verbose (c2m_ctx, "parser - FAIL");
     if (!c2m_options->syntax_only_p) {
       n_error_before = n_errors;
       do_context (c2m_ctx, r);
       if (n_errors > n_error_before) {
         if (c2m_options->debug_p) print_node (c2m_ctx, c2m_options->message_file, r, 0, FALSE);
-        verbose (c2m_ctx, "C2MIR context checker - FAIL\n");
+        verbose (c2m_ctx, "C2MIR context checker - FAIL");
       } else {
         if (c2m_options->debug_p) print_node (c2m_ctx, c2m_options->message_file, r, 0, TRUE);
-        verbose (c2m_ctx, "C2MIR context checker end -- %.0f usec\n", real_usec_time () - start_time);
+        verbose (c2m_ctx, "C2MIR context checker end -- %.0f usec", real_usec_time () - start_time);
         m = MIR_new_module (ctx, get_module_name (c2m_ctx));
         gen_mir (c2m_ctx, r);
         if ((c2m_options->asm_p || c2m_options->object_p) && n_errors == 0) {
@@ -14474,19 +14448,19 @@ int c2mir_compile (MIR_context_t ctx, struct c2mir_options *ops, int (*getc_func
           } else if (output_file != NULL) {
             (c2m_options->asm_p ? MIR_output_module : MIR_write_module) (ctx, output_file, m);
             if (ferror (output_file) || fclose (output_file)) {
-              fprintf (c2m_options->message_file, "C2MIR error in writing mir for source file %s\n",
-                       source_name);
-              n_errors++;
+              error (c2m_ctx, no_pos, "C2MIR error in writing mir for source file %s", source_name);
             }
           }
         }
         MIR_finish_module (ctx);
-        verbose (c2m_ctx, "  C2MIR generator end       -- %.0f usec\n", real_usec_time () - start_time);
+        verbose (c2m_ctx, "  C2MIR generator end       -- %.0f usec",
+                 real_usec_time () - start_time);
       }
     }
   }
   compile_finish (c2m_ctx);
-  verbose (c2m_ctx, "C2MIR compiler end                -- %.0f usec\n", real_usec_time () - start_time);
+  verbose (c2m_ctx, "C2MIR compiler end                -- %.0f usec",
+           real_usec_time () - start_time);
   return n_errors == 0;
 }
 

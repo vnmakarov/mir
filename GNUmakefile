@@ -201,7 +201,7 @@ endif
 clean: clean-mir clean-c2m clean-utils clean-l2m clean-adt-tests clean-mir-tests clean-mir2c-test clean-bench
 	$(RM) $(EXECUTABLES) $(BUILD_DIR)/libmir.$(LIBSUFF) $(BUILD_DIR)/$(SOLIB)
 
-test: header-test readme-example-test mir-bin-run-test aarch64-far-branch-test c2mir-test
+test: header-test readme-example-test mir-bin-run-test aarch64-far-branch-test gen-c2mir-log-test c2mir-test
 
 test-all: adt-test simplify-test io-test scan-test mir2c-test $(L2M-TEST) test
 
@@ -501,9 +501,9 @@ clean-mir-interp-tests:
 .PHONY: gen-test gen-test-loop gen-test-sieve gen-issue219-test gen-test-get-thunk-addr
 .PHONY: gen-test1 gen-test2 gen-test3 gen-test4 gen-test5 gen-test6 gen-test7
 .PHONY: gen-test8 gen-test9 gen-test10 gen-test11 gen-test12 gen-test13 gen-test14 gen-test15 gen-test16
-.PHONY: gen-test18 gen-inlay-test gen-inline-test gen-other-finish-test
+.PHONY: gen-test18 gen-inlay-test gen-inline-test gen-other-finish-test gen-c2mir-log-test
 
-gen-test: gen-test-loop gen-test-sieve gen-test-get-thunk-addr gen-other-finish-test gen-issue219-test gen-inlay-test gen-inline-test gen-test1 gen-test2 gen-test3 gen-test4 gen-test5 gen-test6 gen-test7\
+gen-test: gen-test-loop gen-test-sieve gen-test-get-thunk-addr gen-other-finish-test gen-c2mir-log-test gen-issue219-test gen-inlay-test gen-inline-test gen-test1 gen-test2 gen-test3 gen-test4 gen-test5 gen-test6 gen-test7\
           gen-test8 gen-test9 gen-test10 gen-test11 gen-test12 gen-test13 gen-test14 gen-test15 gen-test16 gen-test18
 
 gen-test-loop: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/mir-gen.$(OBJSUFF) $(SRC_DIR)/mir-tests/loop-sieve-gen.c | $(BUILD_DIR)/mir-tests
@@ -589,11 +589,16 @@ gen-inline-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/c2mir/c2mir.$(OBJSUFF)
 	$(COMPILE_AND_LINK) $^ $(LDLIBS) $(EXEO)$(BUILD_DIR)/mir-tests/inline-test$(EXE)
 	$(BUILD_DIR)/mir-tests/inline-test
 
+gen-c2mir-log-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/c2mir/c2mir.$(OBJSUFF) $(SRC_DIR)/mir-tests/c2mir-log-test.c | $(BUILD_DIR)/mir-tests
+	$(COMPILE_AND_LINK) $^ $(LDLIBS) $(EXEO)$(BUILD_DIR)/mir-tests/gen-c2mir-log-test$(EXE)
+	$(BUILD_DIR)/mir-tests/gen-c2mir-log-test
+
 clean-mir-gen-tests:
 	$(RM) $(BUILD_DIR)/mir-tests/gen-loop-test$(EXE) $(BUILD_DIR)/mir-tests/gen-sieve-test$(EXE)
 	$(RM) $(BUILD_DIR)/mir-tests/issue219$(EXE) $(BUILD_DIR)/mir-tests/gen-get-thunk-addr-test
 	$(RM) $(BUILD_DIR)/mir-tests/gen-other-finish-test$(EXE)
 	$(RM) $(BUILD_DIR)/mir-tests/inlay-test$(EXE) $(BUILD_DIR)/mir-tests/inline-test$(EXE)
+	$(RM) $(BUILD_DIR)/mir-tests/gen-c2mir-log-test$(EXE)
 
 # ------------------ MIR run tests --------------------------
 

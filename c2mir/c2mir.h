@@ -17,11 +17,11 @@ struct c2mir_macro_command {
 };
 
 typedef enum {
-  log_verbose,
-  log_warning,
-  log_error,
-  log_syntax_error,
-  log_fatal_error
+  c2mir_log_verbose,
+  c2mir_log_warning,
+  c2mir_log_error,
+  c2mir_log_syntax_error,
+  c2mir_log_fatal_error
 } c2mir_log_type;
 
 typedef struct c2mir_pos {
@@ -39,7 +39,11 @@ struct c2mir_options {
   size_t macro_commands_num, include_dirs_num;
   struct c2mir_macro_command *macro_commands;
   const char **include_dirs;
-  void (*console_log) (void *instance, c2mir_log_type type, c2mir_pos *pos, const char *message, va_list args);
+  /* Optional callback for diagnostics; it receives an unformatted printf-style message plus args.
+     Copy anything you retain; pos, its strings and message are only valid during the call.
+     Leave console_log NULL if unused.  */
+  void (*console_log) (void *instance, c2mir_log_type type, const c2mir_pos *pos,
+                       const char *message, va_list args);
   void *console_instance;
 };
 
