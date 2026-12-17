@@ -806,18 +806,18 @@ static void target_machinize (gen_ctx_t gen_ctx) {
 
       disp = 0;
       assert (func->vararg_p && (va_op.mode == MIR_OP_VAR));
-      for (i = 0; i < func->nargs; i++)
+      for (i = 0; i < func->nres; i++)
         if (func->res_types[i] == MIR_T_LD) {
-          if (gpr_val > 5) disp += 8;
+          if (gpr_val >= 5) disp += 8;
           gpr_val++;
         }
       for (i = 0; i < func->nargs; i++) {
         var = VARR_GET (MIR_var_t, func->vars, i);
         if (var.type == MIR_T_F || var.type == MIR_T_D) {
-          if (fpr_val > 4) disp += 8;
+          if (fpr_val >= 4) disp += 8;
           fpr_val++;
         } else {
-          if (gpr_val > 5) disp += 8;
+          if (gpr_val >= 5) disp += 8;
           gpr_val++;
         }
       }
