@@ -84,7 +84,7 @@ int main(int argc, char *argv[]) {
     val = true;
     ntog = new_NthToggle(val, 3);
     for (i=0; i<n; i++) {
-    val = ntog->activate(ntog)->value(ntog);
+    val = ntog->activate((Toggle *)ntog)->value((Toggle *)ntog);
     }
     fputs(val ? "true\n" : "false\n", stdout);
     DESTROY(ntog);
