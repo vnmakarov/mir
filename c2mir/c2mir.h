@@ -12,8 +12,8 @@
 #define STDIN_SOURCE_NAME "<stdin>"
 
 struct c2mir_macro_command {
-  int def_p;              /* #define or #undef */
-  const char *name, *def; /* def is used only when def_p is true */
+  int def_p;              /* #define or #undef (not used by c2mir_compile) */
+  const char *name, *def; /* def != NULL selects #define, NULL selects #undef */
 };
 
 typedef enum {

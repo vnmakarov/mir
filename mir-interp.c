@@ -51,7 +51,8 @@ static void update_max_nreg (MIR_reg_t reg, MIR_reg_t *max_nreg) {
 }
 
 static MIR_reg_t get_reg (MIR_op_t op, MIR_reg_t *max_nreg) {
-  /* We do not interpret code with hard regs */
+  /* We do not interpret raw hard-reg operands; hard-reg-tied globals are handled via
+     global_regs. */
   mir_assert (op.mode == MIR_OP_REG);
   update_max_nreg (op.u.reg, max_nreg);
   return op.u.reg;

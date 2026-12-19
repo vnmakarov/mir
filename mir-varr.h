@@ -66,7 +66,7 @@ static inline void MIR_VARR_NO_RETURN mir_varr_error (const char *message) {
 
 #define VARR_DEFAULT_SIZE 64
 
-/* Vector of pointer to object.  */
+/* Vector of T objects.  */
 #define DEF_VARR(T)                                                                           \
   VARR_T (T);                                                                                 \
                                                                                               \

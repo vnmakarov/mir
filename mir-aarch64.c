@@ -18,11 +18,13 @@
    o empty struct args are ignored
 */
 
-/* Any small BLK type (less or equal to two quadwords) args are passed in
-   *fully* regs or on stack (w/o address), otherwise it is put
-   somewhere on stack and its address passed instead. First RBLK arg
-   is passed in r8. Other RBLK independently of size is always passed
-   by address as an usual argument.  */
+/* Any small plain MIR_T_BLK arg (up to two quadwords) is passed in
+   *fully* regs or on the stack (w/o address); larger plain MIR_T_BLK
+   args are put on the stack and their address is passed instead.
+   HFA block types (MIR_T_BLK+1..3) are passed by value in FP regs or
+   on the stack. First RBLK arg is passed in r8. Other RBLK
+   independently of size is always passed by address as a usual
+   argument.  */
 
 void *_MIR_get_bstart_builtin (MIR_context_t ctx) {
   static const uint32_t bstart_code[] = {

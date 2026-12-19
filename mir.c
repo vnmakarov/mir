@@ -122,9 +122,8 @@ int _MIR_reserved_ref_name_p (MIR_context_t ctx MIR_UNUSED, const char *name) {
 }
 
 /* Reserved names:
-   fp - frame pointer
    hr<number> - a hardware reg
-   lc<number> - a temp item */
+   .lc... - a temp item */
 int _MIR_reserved_name_p (MIR_context_t ctx, const char *name) {
   size_t i, start;
 
@@ -1310,7 +1309,7 @@ static MIR_proto_t create_proto (MIR_context_t ctx, const char *name, size_t nre
     MIR_get_error_func (ctx) (MIR_alloc_error, "Not enough memory for creation of proto %s", name);
   proto->name = get_ctx_str (ctx, name);
   proto->res_types = (MIR_type_t *) ((char *) proto + sizeof (struct MIR_proto));
-  /* canonicalized like the func's result and var types (new_func_arr): on a
+  /* canonicalized like the func's result types and register types (new_func_arr): on a
      host whose long double is double a raw MIR_T_LD here would meet the
      canonical D register of a call's result or argument operand */
   for (size_t i = 0; i < nres; i++) proto->res_types[i] = canon_type (res_types[i]);

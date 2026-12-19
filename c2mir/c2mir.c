@@ -138,7 +138,7 @@ DEF_VARR (pos_t);
 struct c2m_ctx {
   MIR_context_t ctx;
   struct c2mir_options *options;
-  jmp_buf env; /* put it first as it might need 16-byte malloc allignment */
+  jmp_buf env; /* it might need 16-byte allocation alignment */
   VARR (char_ptr_t) * headers;
   VARR (char_ptr_t) * system_headers;
   const char **header_dirs, **system_header_dirs;
@@ -1051,7 +1051,7 @@ static void remove_trigraphs (c2m_ctx_t c2m_ctx) {
 }
 
 static int ln_get (c2m_ctx_t c2m_ctx) {
-  if (cs->f == NULL) return cs->getc_func (c2m_ctx); /* top level */
+  if (cs->f == NULL) return cs->getc_func (c2m_ctx); /* top level or string stream */
   return fgetc (cs->f);
 }
 
@@ -2018,7 +2018,7 @@ DEF_HTAB (macro_t);
 
 typedef struct ifstate {
   int skip_p, true_p, else_p; /* ??? flags that we are in a else part and in a false part */
-  pos_t if_pos;               /* pos for #if and last #else, #elif */
+  pos_t if_pos;               /* pos of the #if/#ifdef/#ifndef that opened this entry */
 } *ifstate_t;
 
 DEF_VARR (ifstate_t);
@@ -2046,7 +2046,7 @@ struct pre_ctx {
   VARR (ifstate_t) * ifs; /* stack of ifstates */
   int no_out_p;           /* don't output lexs -- put them into buffer */
   int skip_if_part_p;
-  token_t if_id; /* last processed token #if or #elif: used for error messages */
+  token_t if_id; /* last processed token #if or #elif (currently unused) */
   char date_str[50], time_str[50], date_str_repr[50], time_str_repr[50];
   VARR (token_t) * output_buffer;
   VARR (macro_call_t) * macro_call_stack;
@@ -5915,10 +5915,7 @@ struct decl {
   int bit_offset, width; /* for bitfields, -1 bit_offset for non bitfields. */
   mir_size_t offset;     /* var offset in frame or bss */
   node_t scope;          /* declaration scope */
-  /* The next 2 members are used only for param decls. The 1st member is number of the start MIR
-     func arg. The 2nd one is number or MIR func args used to pass param value, it is positive
-     only for aggregates passed by value.  */
-  uint32_t param_args_start, param_args_num;
+  uint32_t param_args_start, param_args_num; /* currently unused */
   struct decl_spec decl_spec;
   /* Unnamed member if this scope is anon struct/union for the member,
      NULL otherwise: */
@@ -10173,8 +10170,8 @@ static const char *RET_ADDR_NAME = "Ret_Addr";
 /* New attribute for non-empty label LIST is a MIR label.  */
 
 /* MIR var naming:
-   {I|U|i|u|f|d}_<integer> -- temporary of I64, U64, I32, U32, F, D type
-   {I|U|i|u|f|d}<scope_number>_<name> -- variable with of original <name> of the corresponding
+   {I|U|i|u|f|d|D}_<integer> -- temporary of I64, U64, I32, U32, F, D, LD type
+   {I|U|i|u|f|d|D}<scope_number>_<name> -- variable with of original <name> of the corresponding
    type in scope with <scope_number>
 */
 
@@ -10571,7 +10568,7 @@ static int push_const_val (c2m_ctx_t c2m_ctx, node_t r, op_t *res) {
 
   if (!e->const_p) return FALSE;
   if (floating_type_p (e->type)) {
-    /* MIR support only IEEE float and double */
+    /* MIR supports float, double, and long double */
     mir_type = get_mir_type (c2m_ctx, e->type);
     *res = new_op (NULL, (mir_type == MIR_T_F   ? MIR_new_float_op (ctx, (float) e->c.d_val)
                           : mir_type == MIR_T_D ? MIR_new_double_op (ctx, e->c.d_val)
@@ -12031,9 +12028,10 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
        into the MIDDLE of this object (the 1st works only because its value is gen'd before this
        object's first data item exists), and the element's trailing `ref` becomes an anonymous data
        item attached to the sub-object instead of this object -- truncating it.  Constants gen
-       position-independently, so pre-genning them does not change output; bit-field members
-       (handled inline below) are constants too and need no caching.  Indexed parallel to
-       init_els[init_start..]. */
+       position-independently, so pre-genning them does not change output.  The pre-pass covers
+       every element, including bit-fields, to keep pregen_vals aligned; later members of a
+       bit-field group are regenerated inline, which is safe because they are constants.  Indexed
+       parallel to init_els[init_start..]. */
     VARR_CREATE (MIR_op_t, pregen_vals, alloc, VARR_LENGTH (init_el_t, init_els) - init_start);
     for (size_t k = init_start; k < VARR_LENGTH (init_el_t, init_els); k++) {
       init_el_t init_el = VARR_GET (init_el_t, init_els, k);
@@ -13181,9 +13179,8 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
                reg starts as stale 64-bit garbage: no extending store ever
                ran, so a read can yield a value outside the type's range.
                Extend it once at its declaration so reads keep needing no
-               extension (issue 458 follow-up).  Memory-homed decls (addr_p
-               etc.) read through typed loads, which already extend -- gen
-               yields a non-reg op for them and they are skipped. */
+               extension (issue 458 follow-up).  Only register results are
+               extended; non-register results are skipped below. */
             MIR_type_t vt = get_mir_type (c2m_ctx, decl->decl_spec.type);
             if (vt == MIR_T_I8 || vt == MIR_T_U8 || vt == MIR_T_I16 || vt == MIR_T_U16) {
               if (id->attr == NULL) { /* as in the initializer path below */

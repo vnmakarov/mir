@@ -516,7 +516,8 @@ static void out_insn (MIR_context_t ctx, FILE *f, MIR_insn_t insn) {
     out_op (ctx, f, ops[0]);
     fprintf (f, " = (int64_t) &__t%d;\n", curr_temp);
     break;
-  case MIR_VA_BLOCK_ARG: /* result is arg address, operands: va_list addr and integer (size) */
+  case MIR_VA_BLOCK_ARG: /* result is arg address, operands: va_list addr, integer (size), and
+                            integer (block type) */
     mir_assert (ops[2].mode == MIR_OP_INT || ops[2].mode == MIR_OP_UINT);
     mir_assert (ops[3].mode == MIR_OP_INT || ops[3].mode == MIR_OP_UINT);
     int64_t s = ops[2].u.i;

@@ -149,7 +149,7 @@ static int process_ret_type (c2m_ctx_t c2m_ctx, struct type *ret_type,
   if (n_qwords != 0) {
     update_last_qword_type (c2m_ctx, ret_type, qword_types, n_qwords);
     n_iregs = n_fregs = n_stregs = curr = 0;
-    for (n = 0; n < n_qwords; n++) { /* start from the last qword */
+    for (n = 0; n < n_qwords; n++) { /* first to last qword */
       type = qword_types[n];
       qword_types[curr++] = type;
       switch ((int) type) {
@@ -309,7 +309,7 @@ static int process_aggregate_arg (c2m_ctx_t c2m_ctx, struct type *arg_type,
   if (arg_type->mode != TM_STRUCT && arg_type->mode != TM_UNION) return 0;
   update_last_qword_type (c2m_ctx, arg_type, qword_types, n_qwords);
   n_iregs = n_fregs = 0;
-  for (n = 0; n < n_qwords; n++) { /* start from the last qword */
+  for (n = 0; n < n_qwords; n++) { /* first to last qword */
     switch ((int) (type = qword_types[n])) {
     case MIR_T_I8:
     case MIR_T_I16:
@@ -334,7 +334,7 @@ static MIR_type_t get_blk_type (int n_qwords, MIR_type_t *qword_types) {
 
   assert (n_qwords <= 2);
   if (n_qwords == 0) return MIR_T_BLK;
-  for (n = 0; n < n_qwords; n++) { /* start from the last qword */
+  for (n = 0; n < n_qwords; n++) { /* first to last qword */
     switch ((int) qword_types[n]) {
     case MIR_T_I8:
     case MIR_T_I16:

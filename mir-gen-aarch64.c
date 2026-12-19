@@ -2574,7 +2574,8 @@ static int64_t label_ref_offset (gen_ctx_t gen_ctx, const label_ref_t *lr) {
 }
 
 /* Return TRUE if LR's insn reaches a label OFFSET bytes away: a 19-bit offset in 4-byte words
-   (b.cond, cbz, cbnz, adr) reaches +-1MB, a 26-bit one (b) +-128MB.  */
+   (b.cond, cbz, cbnz) or a 21-bit byte offset (adr) reaches +-1MB, a 26-bit word offset (b)
+   +-128MB.  */
 static int label_ref_reach_p (const label_ref_t *lr, int64_t offset) {
   int64_t reach = lr->short_p ? (int64_t) 1 << 20 : (int64_t) 1 << 27;
   return -reach <= offset && offset < reach;
