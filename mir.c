@@ -6013,15 +6013,17 @@ static void scan_error (MIR_context_t ctx, const char *format, ...) {
   longjmp (error_jmp_buf, TRUE);
 }
 
+enum scan_number_code { NUMBER_OK, ABSENT_EXPONENT, NON_DECIMAL_FLOAT, WRONG_OCTAL_INT };
+
 /* Read number using GET_CHAR and UNGET_CHAR and already read
    character CH.  It should be guaranted that the input has a righ
    prefix (+|-)?[0-9].  Return base, float and double flag through
    BASE, FLOAT_P, DOUBLE_P.  Put number representation (0x or 0X
-   prefix is removed) into TEMP_STRING.  */
-static void scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t),
-                         void unget_char (MIR_context_t, int), int *base, int *float_p,
-                         int *double_p, int *ldouble_p) {
-  enum scan_number_code { NUMBER_OK, ABSENT_EXPONENT, NON_DECIMAL_FLOAT, WRONG_OCTAL_INT };
+   prefix is removed) into TEMP_STRING.  Return NUMBER_OK if the
+   number is well-formed, otherwise the detected error code.  */
+static enum scan_number_code scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t),
+                                          void unget_char (MIR_context_t, int), int *base,
+                                          int *float_p, int *double_p, int *ldouble_p) {
   enum scan_number_code err_code = NUMBER_OK;
   int dec_p, hex_p, hex_char_p;
 
@@ -6096,6 +6098,7 @@ static void scan_number (MIR_context_t ctx, int ch, int get_char (MIR_context_t)
     err_code = WRONG_OCTAL_INT;
   VARR_PUSH (char, temp_string, '\0');
   unget_char (ctx, ch);
+  return err_code;
 }
 
 static void scan_string (MIR_context_t ctx, token_t *t, int c, int get_char (MIR_context_t),
@@ -6222,13 +6225,20 @@ static void scan_token (MIR_context_t ctx, token_t *token, int (*get_char) (MIR_
         const char *repr;
         char *end;
         int next_ch, base, float_p, double_p, ldouble_p;
+        enum scan_number_code err_code;
 
         if (ch == '+' || ch == '-') {
           next_ch = get_char (ctx);
           if (!isdigit (next_ch)) scan_error (ctx, "no number after a sign %c", ch);
           unget_char (ctx, next_ch);
         }
-        scan_number (ctx, ch, get_char, unget_char, &base, &float_p, &double_p, &ldouble_p);
+        err_code
+          = scan_number (ctx, ch, get_char, unget_char, &base, &float_p, &double_p, &ldouble_p);
+        if (err_code != NUMBER_OK)
+          scan_error (ctx, err_code == ABSENT_EXPONENT
+                             ? "exponent without digits in floating constant"
+                           : err_code == NON_DECIMAL_FLOAT ? "non-decimal floating constant"
+                                                           : "invalid digit in octal constant");
         repr = VARR_ADDR (char, temp_string);
         errno = 0;
         if (float_p) {
@@ -6246,8 +6256,7 @@ static void scan_token (MIR_context_t ctx, token_t *token, int (*get_char) (MIR_
                                                           : strtoull (repr, &end, base));
         }
         mir_assert (*end == '\0');
-        if (errno != 0) {
-        }
+        if (errno != 0) scan_error (ctx, "numeric constant out of range");
         return;
       } else {
         VARR_PUSH (char, temp_string, '\0');

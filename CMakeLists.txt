@@ -262,3 +262,10 @@ target_include_directories(lazy_gen_test PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(lazy_gen_test mir)
 add_test(lazy-gen-test lazy_gen_test)
 
+# ------------------ scan number literal test -------------------
+
+add_executable (scan_number_test "mir-tests/scan-number-test.c")
+target_include_directories(scan_number_test PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(scan_number_test mir)
+add_test(scan-number-test scan_number_test)
+
