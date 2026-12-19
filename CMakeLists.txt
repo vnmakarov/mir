@@ -269,3 +269,10 @@ target_include_directories(scan_number_test PRIVATE ${PROJECT_SOURCE_DIR})
 target_link_libraries(scan_number_test mir)
 add_test(scan-number-test scan_number_test)
 
+# ------------------ scan func context test -------------------
+
+add_executable (scan_func_context_test "mir-tests/scan-func-context-test.c")
+target_include_directories(scan_func_context_test PRIVATE ${PROJECT_SOURCE_DIR})
+target_link_libraries(scan_func_context_test mir)
+add_test(scan-func-context-test scan_func_context_test)
+

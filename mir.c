@@ -6589,12 +6589,14 @@ void MIR_scan_string (MIR_context_t ctx, const char *str) {
           if (t.code == TC_LEFT_PAR) {
             scan_token (ctx, &t, get_string_char, unget_string_char);
             if (t.code == TC_NAME) {
+              if (func == NULL) scan_error (ctx, "register outside func");
               op.u.mem.base = MIR_reg (ctx, t.u.name, func->u.func);
               scan_token (ctx, &t, get_string_char, unget_string_char);
             }
             if (t.code == TC_COMMA) {
               scan_token (ctx, &t, get_string_char, unget_string_char);
               if (t.code != TC_NAME) scan_error (ctx, "wrong index");
+              if (func == NULL) scan_error (ctx, "register outside func");
               op.u.mem.index = MIR_reg (ctx, t.u.name, func->u.func);
               scan_token (ctx, &t, get_string_char, unget_string_char);
               if (t.code == TC_COMMA) {
