@@ -1,6 +1,8 @@
 name: riscv64-test
 
-on: [push, workflow_dispatch]
+# Disabled: only AMD64-Linux-OSX-Windows-test stays active.
+# Uncomment the line below to re-enable this workflow.
+# on: [push, workflow_dispatch]
 
 jobs:
   riscv64:

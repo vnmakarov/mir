@@ -1,6 +1,8 @@
 name: AMD64-Linux-bench
 
-on: [workflow_dispatch]
+# Disabled: only AMD64-Linux-OSX-Windows-test stays active.
+# Uncomment the line below to re-enable this workflow.
+# on: [workflow_dispatch]
 #  schedule:
 #    # Run at 18:00 UTC on Wednesday
 #    - cron:  '00 18 * * 3'
