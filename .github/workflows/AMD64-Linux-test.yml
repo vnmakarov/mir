@@ -1,0 +1,12 @@
+name: AMD64-Linux-test
+
+on: [push, workflow_dispatch]
+
+jobs:
+  test:
+    # The host should always be Linux
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v1
+    - name: make test
+      run: make test

@@ -1,6 +1,6 @@
 name: s390x-test
 
-# Disabled: only AMD64-Linux-OSX-Windows-test stays active.
+# Disabled: only AMD64-Linux-test, AMD64-Windows-test and ARM64-MacOS-test stay active.
 # Uncomment the line below to re-enable this workflow.
 # on: [push, workflow_dispatch]
 

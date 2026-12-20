@@ -1,0 +1,14 @@
+name: AMD64-Windows-test
+
+on: [push, workflow_dispatch]
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+    - uses: actions/checkout@v1
+    - name: cmake test
+      run: |
+        cmake -A x64 -DBUILD_TESTING=ON
+        cmake --build . --config Release
+        ctest --verbose --output-on-failure

@@ -1,5 +1,7 @@
 <p>
-<a href="https://github.com/vnmakarov/mir/actions?query=workflow%3AAMD64%2DLinux%2DOSX%2DWindows%2Dtest"><img alt="GitHub MIR test status" src="https://github.com/vnmakarov/mir/workflows/AMD64%2DLinux%2DOSX%2DWindows%2Dtest/badge.svg"></a>
+<a href="https://github.com/vnmakarov/mir/actions?query=workflow%3AAMD64%2DLinux%2Dtest"><img alt="GitHub MIR test status on AMD64 Linux" src="https://github.com/vnmakarov/mir/workflows/AMD64%2DLinux%2Dtest/badge.svg"></a>
+<a href="https://github.com/vnmakarov/mir/actions?query=workflow%3AAMD64%2DWindows%2Dtest"><img alt="GitHub MIR test status on AMD64 Windows" src="https://github.com/vnmakarov/mir/workflows/AMD64%2DWindows%2Dtest/badge.svg"></a>
+<a href="https://github.com/vnmakarov/mir/actions?query=workflow%3AARM64%2DMacOS%2Dtest"><img alt="GitHub MIR test status on ARM64 macOS" src="https://github.com/vnmakarov/mir/workflows/ARM64%2DMacOS%2Dtest/badge.svg"></a>
 <!-- Badges for workflows that are currently switched off (see .github/workflows/);
      uncomment to restore them if the workflows are re-enabled.
 <a href="https://github.com/vnmakarov/mir/actions?query=workflow%3Aapple%2Daarch64%2Dtest"><img alt="GitHub MIR test status on Apple Silicon" src="https://github.com/vnmakarov/mir/workflows/apple%2Daarch64%2Dtest/badge.svg"></a>

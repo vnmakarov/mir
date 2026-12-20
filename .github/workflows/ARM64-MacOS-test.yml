@@ -1,0 +1,12 @@
+name: ARM64-MacOS-test
+
+on: [push, workflow_dispatch]
+
+jobs:
+  test:
+    # macos-latest is Apple Silicon (ARM64)
+    runs-on: macos-latest
+    steps:
+    - uses: actions/checkout@v1
+    - name: make test
+      run: make test
