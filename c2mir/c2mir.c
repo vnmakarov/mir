@@ -967,6 +967,7 @@ static void init_streams (c2m_ctx_t c2m_ctx) {
 }
 
 static void free_stream (c2m_ctx_t c2m_ctx, stream_t s) {
+  if (s->f != NULL && s->f != stdin) fclose (s->f);
   VARR_DESTROY (char, s->ln);
   MIR_free (c2m_alloc (c2m_ctx), s);
 }
