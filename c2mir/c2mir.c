@@ -2465,10 +2465,33 @@ static void copy_and_push_back (c2m_ctx_t c2m_ctx, VARR (token_t) * tokens, pos_
            VARR_LENGTH (macro_call_t, macro_call_stack));
 #endif
   for (int i = (int) VARR_LENGTH (token_t, tokens) - 1; i >= 0; i--) {
+    token_t t = VARR_GET (token_t, tokens, i);
 #ifdef C2MIR_PREPRO_DEBUG
-    fprintf (stderr, " <%s>", get_token_str (VARR_GET (token_t, tokens, i)));
+    fprintf (stderr, " <%s>", get_token_str (t));
 #endif
-    unget_next_pptoken (c2m_ctx, copy_token (c2m_ctx, VARR_GET (token_t, tokens, i), pos));
+    unget_next_pptoken (c2m_ctx, copy_token (c2m_ctx, t, pos));
+  }
+#ifdef C2MIR_PREPRO_DEBUG
+  fprintf (stderr, "\n");
+  print_output_buffer (c2m_ctx);
+#endif
+}
+
+/* Copy the macro argument tokens and push them back for rescan, keeping each token's own source
+   position: a __LINE__ inside a macro argument refers to the line of the argument token itself, not
+   to the macro call.  Copying also keeps the rescan from mutating the argument arrays. */
+static void copy_args_and_push_back (c2m_ctx_t c2m_ctx, VARR (token_t) * tokens) {
+#ifdef C2MIR_PREPRO_DEBUG
+  pre_ctx_t pre_ctx = c2m_ctx->pre_ctx;
+  fprintf (stderr, "# copy args & push back (macro call depth %d):",
+           VARR_LENGTH (macro_call_t, macro_call_stack));
+#endif
+  for (int i = (int) VARR_LENGTH (token_t, tokens) - 1; i >= 0; i--) {
+    token_t t = VARR_GET (token_t, tokens, i);
+#ifdef C2MIR_PREPRO_DEBUG
+    fprintf (stderr, " <%s>", get_token_str (t));
+#endif
+    unget_next_pptoken (c2m_ctx, copy_token (c2m_ctx, t, t->pos));
   }
 #ifdef C2MIR_PREPRO_DEBUG
   fprintf (stderr, "\n");
@@ -2896,7 +2919,7 @@ static void process_replacement (c2m_ctx_t c2m_ctx, macro_call_t mc) {
 #ifdef C2MIR_PREPRO_DEBUG
           fprintf (stderr, "# push back <EOA> for macro %s call\n", mc->macro->id->repr);
 #endif
-          copy_and_push_back (c2m_ctx, arg, mc->pos);
+          copy_args_and_push_back (c2m_ctx, arg);
           unget_next_pptoken (c2m_ctx, new_token (c2m_ctx, t->pos, "", T_BOA, N_IGNORE));
 #ifdef C2MIR_PREPRO_DEBUG
           fprintf (stderr, "# push back <BOA> for macro %s call\n", mc->macro->id->repr);
