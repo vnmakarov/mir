@@ -271,9 +271,8 @@ static inline int bitmap_op2 (bitmap_t dst, const_bitmap_t src1, const_bitmap_t 
       bound = i + 1;
     if (old != dst_addr[i]) change_p = TRUE;
   }
-  /* The truncation below also removes the destination words the loop did not
-     visit (when DST was longer than both sources); a nonzero removed word is
-     a change as well. */
+  /* The truncation below also removes the destination words the loop did not visit (when DST was
+     longer than both sources); a nonzero removed word is a change as well. */
   for (i = len; i < dst_len; i++)
     if (dst_addr[i] != 0) {
       change_p = TRUE;
@@ -328,9 +327,8 @@ static inline int bitmap_op3 (bitmap_t dst, const_bitmap_t src1, const_bitmap_t 
       bound = i + 1;
     if (old != dst_addr[i]) change_p = TRUE;
   }
-  /* The truncation below also removes the destination words the loop did not
-     visit (when DST was longer than all sources); a nonzero removed word is
-     a change as well. */
+  /* The truncation below also removes the destination words the loop did not visit (when DST was
+     longer than all sources); a nonzero removed word is a change as well. */
   for (i = len; i < dst_len; i++)
     if (dst_addr[i] != 0) {
       change_p = TRUE;

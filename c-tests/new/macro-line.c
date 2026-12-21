@@ -11,7 +11,11 @@
 static int captured;
 
 int main (void) {
-  captured = ARG_LINE (__LINE__ + 1);
+  /* The macro call and its argument are on different lines on purpose: __LINE__ must be the line
+     of the argument token, not the line of the macro call.  Do not join these lines. */
+  captured = ARG_LINE (
+    __LINE__
+    + 1);
   printf ("captured=%d\n", captured);
   printf ("obj=%d\n", OBJ_LINE);
   printf ("str=%s\n", STR (__LINE__));
