@@ -45,6 +45,21 @@ static size_t writer2 (const void *start, size_t len, void *aux_data) {
   return len;
 }
 
+/* Writers that fail: the first on every write, the second on writes longer than 3 bytes (the "MIR"
+   prefix and the 1-byte tag/hash writes succeed, a symbol write fails). */
+static size_t failing_writer (const void *start, size_t len, void *aux_data) {
+  (void) start;
+  (void) len;
+  (void) aux_data;
+  return 0;
+}
+
+static size_t large_write_failing_writer (const void *start, size_t len, void *aux_data) {
+  (void) start;
+  (void) aux_data;
+  return len > 3 ? 0 : len;
+}
+
 int main (int argc, const char *argv[]) {
   MIR_alloc_t alloc = &default_alloc;
   size_t i, n;
@@ -85,6 +100,30 @@ int main (int argc, const char *argv[]) {
     for (n = i; n < i + 40 && n < VARR_LENGTH (uint8_t, buf2); n++)
       fprintf (stderr, "%c", VARR_GET (uint8_t, buf2, n));
     fprintf (stderr, "\n");
+    return 1;
+  }
+
+  /* Writer failures must be reported instead of silently losing output. */
+  input_length2 = 0;
+  if (reduce_decode (alloc, reader2, failing_writer, NULL)) {
+    fprintf (stderr, "FAIL: reduce_decode reported success with a failing writer!\n");
+    return 1;
+  }
+  /* Pseudorandom bytes: no repeated 4-grams, so the encoding emits a single symbol write longer
+     than 3 bytes, which the writer above rejects. */
+  uint32_t lcg_seed = 12345;
+  struct reduce_data *data = reduce_encode_start (alloc, large_write_failing_writer, NULL);
+
+  if (data == NULL) {
+    fprintf (stderr, "FAIL: reduce_encode_start failed!\n");
+    return 1;
+  }
+  for (size_t i = 0; i < 100; i++) {
+    lcg_seed = lcg_seed * 1103515245 + 12345;
+    reduce_encode_put (data, (lcg_seed >> 16) & 0xff);
+  }
+  if (reduce_encode_finish (alloc, data)) {
+    fprintf (stderr, "FAIL: reduce_encode reported success with a failing symbol writer!\n");
     return 1;
   }
   return 0;

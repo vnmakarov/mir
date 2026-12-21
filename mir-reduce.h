@@ -162,9 +162,9 @@ static inline int _reduce_symb_flush (struct reduce_data *data, int ref_tag) {
   if (len == 0 && ref_tag == 0) return FALSE;
   u = ((len < _REDUCE_SYMB_TAG_LONG ? len : _REDUCE_SYMB_TAG_LONG) << _REDUCE_REF_TAG_LEN)
       | ref_tag;
-  encode_data->writer (&u, 1, data->aux_data);
+  _reduce_put (data, u);
   if (len >= _REDUCE_SYMB_TAG_LONG) _reduce_uint_write (data, len);
-  encode_data->writer (encode_data->curr_symb, len, data->aux_data);
+  if (encode_data->writer (encode_data->curr_symb, len, data->aux_data) != len) data->ok_p = FALSE;
   encode_data->curr_symb_len = 0;
   return TRUE;
 }
@@ -459,7 +459,11 @@ static inline int reduce_decode (MIR_alloc_t alloc, reduce_reader_t reader, redu
   if (data == NULL) return FALSE;
   for (;;) {
     for (i = 0; i < _REDUCE_WRITE_IO_LEN && (c = reduce_decode_get (data)) >= 0; i++) buf[i] = c;
-    if (i != 0) writer (buf, i, aux_data);
+    /* Report a failing writer instead of silently losing the output. */
+    if (i != 0 && writer (buf, i, aux_data) != i) {
+      data->ok_p = FALSE;
+      break;
+    }
     if (c < 0) break;
   }
   return reduce_decode_finish (alloc, data);
