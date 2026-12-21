@@ -2673,24 +2673,39 @@ htab_hash_t MIR_op_hash_step (MIR_context_t ctx, htab_hash_t h, MIR_op_t op) {
   case MIR_OP_VAR: return (htab_hash_t) mir_hash_step (h, (uint64_t) op.u.var);
   case MIR_OP_INT: return (htab_hash_t) mir_hash_step (h, (uint64_t) op.u.i);
   case MIR_OP_UINT: return (htab_hash_t) mir_hash_step (h, (uint64_t) op.u.u);
+  /* MIR_op_eq_p compares floating-point values numerically, so +0.0 and -0.0 are equal, hash the
+     unsigned zero so that equal values hash equally. */
   case MIR_OP_FLOAT: {
     union {
       double d;
       uint64_t u;
     } u;
 
-    u.d = op.u.f;
+    u.d = op.u.f == 0 ? 0 : op.u.f;
     return (htab_hash_t) mir_hash_step (h, u.u);
   }
-  case MIR_OP_DOUBLE: return (htab_hash_t) mir_hash_step (h, op.u.u);
-  case MIR_OP_LDOUBLE: {
+  case MIR_OP_DOUBLE: {
     union {
-      long double ld;
-      uint64_t u[2];
+      double d;
+      uint64_t u;
     } u;
 
-    u.ld = op.u.ld;
-    return (htab_hash_t) mir_hash_step (mir_hash_step (h, u.u[0]), u.u[1]);
+    u.d = op.u.d == 0 ? 0 : op.u.d;
+    return (htab_hash_t) mir_hash_step (h, u.u);
+  }
+  case MIR_OP_LDOUBLE: {
+    /* The object representation of a long double may include padding bytes (an 80-bit x87 value
+       stored in 16 bytes) and a negative zero, while MIR_op_eq_p compares values numerically.  Hash
+       the value converted to double: equal long doubles convert to equal doubles.  The coarser hash
+       only causes rare collisions that MIR_op_eq_p then resolves. */
+    union {
+      double d;
+      uint64_t u;
+    } u;
+
+    u.d = (double) op.u.ld;
+    if (u.d == 0) u.u = 0;
+    return (htab_hash_t) mir_hash_step (h, u.u);
   }
   case MIR_OP_REF:
     if (op.u.ref->item_type == MIR_export_item || op.u.ref->item_type == MIR_import_item)
