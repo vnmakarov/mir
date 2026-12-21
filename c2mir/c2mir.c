@@ -5913,13 +5913,12 @@ struct node_scope {
 struct decl {
   /* true if address is taken, reg can be used or is used: */
   unsigned addr_p : 1, reg_p : 1, asm_p : 1, used_p : 1;
-  int bit_offset, width; /* for bitfields, -1 bit_offset for non bitfields. */
-  mir_size_t offset;     /* var offset in frame or bss */
-  node_t scope;          /* declaration scope */
+  int bit_offset, width;                     /* for bitfields, -1 bit_offset for non bitfields. */
+  mir_size_t offset;                         /* var offset in frame or bss */
+  node_t scope;                              /* declaration scope */
   uint32_t param_args_start, param_args_num; /* currently unused */
   struct decl_spec decl_spec;
-  /* Unnamed member if this scope is anon struct/union for the member,
-     NULL otherwise: */
+  /* Unnamed member if this scope is anon struct/union for the member, NULL otherwise: */
   node_t containing_unnamed_anon_struct_union_member;
   union {
     const char *asm_str; /* register name for global reg used and defined only if asm_p */
@@ -6130,11 +6129,10 @@ static void aux_set_type_align (c2m_ctx_t c2m_ctx, struct type *type) {
         if (member->code == N_MEMBER) {
           decl_t decl = member->attr;
           node_t width = NL_EL (member->u.ops, 3);
-          struct expr *expr;
 
-          if (type->mode == TM_UNION && width->code != N_IGNORE && (expr = width->attr)->const_p
-              && expr->c.u_val == 0)
-            continue;
+          /* Unnamed bitfields affect the position of following members, but do not affect the
+             alignment of the containing type. */
+          if (width->code != N_IGNORE && NL_EL (member->u.ops, 1)->code == N_IGNORE) continue;
           member_align = type_align (decl->decl_spec.type);
           if (align < member_align) align = member_align;
         }
@@ -6165,56 +6163,6 @@ static mir_size_t var_size (c2m_ctx_t c2m_ctx, struct type *type) {
   mir_size_t size = raw_type_size (c2m_ctx, type);
 
   return round_size (size, var_align (c2m_ctx, type));
-}
-
-/* BOUND_BIT is used only if BF_P and updated only if BITS >= 0  */
-static void update_field_layout (int *bf_p, mir_size_t *overall_size, mir_size_t *offset,
-                                 int *bound_bit, mir_size_t prev_field_type_size,
-                                 mir_size_t field_type_size, int field_type_align, int bits) {
-  mir_size_t start_offset, curr_offset, prev_field_offset = *offset;
-
-  assert (field_type_size > 0 && field_type_align > 0);
-  start_offset = curr_offset
-    = (*overall_size + field_type_align - 1) / field_type_align * field_type_align;
-  if ((long) start_offset < field_type_align && bits >= 0) *bound_bit = 0;
-  for (;; start_offset = curr_offset) {
-    if ((long) curr_offset < field_type_align) {
-      if (bits >= 0) *bound_bit += bits;
-      break;
-    }
-    curr_offset -= field_type_align;
-    if (!*bf_p) { /* previous is a regular field: */
-      if (curr_offset < prev_field_offset + prev_field_type_size) {
-        if (bits >= 0) {
-          *bound_bit
-            = (int) (prev_field_offset + prev_field_type_size - curr_offset) * MIR_CHAR_BIT;
-          if (*bound_bit + bits <= (long) field_type_size * MIR_CHAR_BIT) continue;
-          *bound_bit = bits;
-          if (prev_field_offset + prev_field_type_size > start_offset)
-            *bound_bit
-              += (int) (prev_field_offset + prev_field_type_size - start_offset) * MIR_CHAR_BIT;
-        }
-        break;
-      }
-    } else if (bits < 0) { /* bitfield then regular field: */
-      if (curr_offset < prev_field_offset + (*bound_bit + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT) break;
-    } else { /* bitfield then another bitfield: */
-      if ((curr_offset + field_type_size) * MIR_CHAR_BIT
-          < prev_field_offset * MIR_CHAR_BIT + *bound_bit + bits) {
-        if (start_offset * MIR_CHAR_BIT >= prev_field_offset * MIR_CHAR_BIT + *bound_bit) {
-          *bound_bit = bits;
-        } else {
-          *bound_bit = (int) (prev_field_offset * MIR_CHAR_BIT + *bound_bit + bits
-                              - start_offset * MIR_CHAR_BIT);
-        }
-        break;
-      }
-    }
-  }
-  *bf_p = bits >= 0;
-  *offset = start_offset;
-  if (*overall_size < start_offset + field_type_size)
-    *overall_size = start_offset + field_type_size;
 }
 
 /* Update offsets inside unnamed anonymous struct/union member. */
@@ -6257,8 +6205,8 @@ static void set_type_layout (c2m_ctx_t c2m_ctx, struct type *type) {
   } else if (type->mode == TM_UNDEF) {
     overall_size = sizeof (int); /* error type */
   } else {
-    int bf_p = FALSE, bits = -1, bound_bit = 0;
-    mir_size_t offset = 0, prev_size = 0;
+    mir_size_t bit_pos = 0, raw_end = 0;
+    int union_p = type->mode == TM_UNION;
 
     assert (type->mode == TM_STRUCT || type->mode == TM_UNION);
     if (incomplete_type_p (c2m_ctx, type)) {
@@ -6268,8 +6216,8 @@ static void set_type_layout (c2m_ctx_t c2m_ctx, struct type *type) {
            el = NL_NEXT (el))
         if (el->code == N_MEMBER) {
           decl_t decl = el->attr;
-          int member_align;
-          mir_size_t member_size;
+          int member_align, bits = -1, named_p;
+          mir_size_t member_size, type_bits;
           node_t width = NL_EL (el->u.ops, 3);
           struct expr *expr;
           int anon_process_p = (!type->unnamed_anon_struct_union_member_type_p
@@ -6278,40 +6226,89 @@ static void set_type_layout (c2m_ctx_t c2m_ctx, struct type *type) {
 
           if (anon_process_p) update_members_offset (decl->decl_spec.type, MIR_SIZE_MAX);
           set_type_layout (c2m_ctx, decl->decl_spec.type);
-          if ((member_size = type_size (c2m_ctx, decl->decl_spec.type)) == 0) {
-            /* A zero-size member -- a GNU zero-length array, e.g. `char a[0];`
-               -- occupies no storage and does not advance the layout, but it
-               still has a position: GCC places it at the current offset (just
-               past the preceding members).  `continue`-ing left decl->offset at
-               its default 0, so &s.a aliased the first member.  Set its offset
-               to the current (aligned) running offset; do not grow the type. */
-            member_align = type_align (decl->decl_spec.type);
-            if (decl->decl_spec.align > member_align) member_align = decl->decl_spec.align;
-            decl->offset = type->mode == TM_UNION
-                             ? 0
-                             : (overall_size + member_align - 1) / member_align * member_align;
+          member_size = type_size (c2m_ctx, decl->decl_spec.type);
+          /* An unspecified array bound is a flexible array member here, not one element of storage.
+           */
+          if (decl->decl_spec.type->mode == TM_ARR
+              && decl->decl_spec.type->u.arr_type->size->code == N_IGNORE)
+            member_size = 0;
+          member_align = type_align (decl->decl_spec.type);
+          if (member_size == 0) {
+            /* Zero-size member occupies no storage, but still has a position. Do not let it grow
+             * the type. */
+            mir_size_t pos = bit_pos;
+
+            if (!union_p) {
+              pos = (pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT * MIR_CHAR_BIT;
+              if (decl->decl_spec.align > member_align) member_align = decl->decl_spec.align;
+              pos = (pos + member_align * MIR_CHAR_BIT - 1) / (member_align * MIR_CHAR_BIT)
+                    * (member_align * MIR_CHAR_BIT);
+            }
+            decl->offset = union_p ? 0 : pos / MIR_CHAR_BIT;
             decl->bit_offset = -1;
             decl->width = -1;
+            bit_pos = union_p ? 0 : pos;
             continue;
           }
-          member_align = type_align (decl->decl_spec.type);
+          assert (member_align > 0);
+          type_bits = member_size * MIR_CHAR_BIT;
           bits
             = width->code == N_IGNORE || !(expr = width->attr)->const_p ? -1 : (int) expr->c.u_val;
-          update_field_layout (&bf_p, &overall_size, &offset, &bound_bit, prev_size, member_size,
-                               member_align, bits);
-          prev_size = member_size;
-          decl->offset = offset;
-          decl->bit_offset = bits < 0 ? -1 : bound_bit - bits;
-          if (bits == 0) bf_p = FALSE;
-          decl->width = bits;
-          if (type->mode == TM_UNION) {
-            offset = prev_size = 0;
-            bf_p = FALSE;
-            bits = -1;
-            bound_bit = 0;
+          named_p = NL_EL (el->u.ops, 1)->code != N_IGNORE;
+          if (union_p) bit_pos = 0; /* Each union member starts at bit zero. */
+
+          if (bits < 0) { /* A regular member, including an anonymous aggregate. */
+            /* A regular member cannot share a byte with a bitfield. */
+            bit_pos = (bit_pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT * MIR_CHAR_BIT;
+            bit_pos = (bit_pos + member_align * MIR_CHAR_BIT - 1) / (member_align * MIR_CHAR_BIT)
+                      * (member_align * MIR_CHAR_BIT);
+            decl->offset = union_p ? 0 : bit_pos / MIR_CHAR_BIT;
+            decl->bit_offset = -1;
+            decl->width = -1;
+            bit_pos += type_bits;
+            if (union_p) {
+              if (raw_end < member_size) raw_end = member_size;
+            } else if (raw_end < bit_pos / MIR_CHAR_BIT) {
+              raw_end = bit_pos / MIR_CHAR_BIT;
+            }
+          } else if (bits == 0) { /* An unnamed zero-width bitfield. */
+            bit_pos = (bit_pos + type_bits - 1) / type_bits * type_bits;
+            decl->offset = union_p ? 0 : bit_pos / MIR_CHAR_BIT;
+            decl->bit_offset = union_p ? 0 : bit_pos % MIR_CHAR_BIT;
+            decl->width = 0;
+            /* A zero-width union bitfield has no extent.  In a struct the aligned position still
+               contributes to the final extent. */
+            if (!union_p && raw_end < (bit_pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT)
+              raw_end = (bit_pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT;
+          } else { /* A nonzero bitfield. */
+            mir_size_t start, base;
+
+            /* A bitfield may not span more declared-type units than its type itself. Equality fits,
+               otherwise move to the next unit. */
+            if (bit_pos % type_bits + bits > type_bits)
+              bit_pos = (bit_pos + type_bits - 1) / type_bits * type_bits;
+            start = bit_pos;
+            base = union_p ? 0 : (start / (member_align * MIR_CHAR_BIT)) * member_align;
+            decl->offset = base;
+            decl->bit_offset = start - base * MIR_CHAR_BIT;
+            decl->width = bits;
+            bit_pos = start + bits;
+            if (union_p) {
+              mir_size_t extent = named_p ? member_size : (bits + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT;
+
+              if (raw_end < extent) raw_end = extent;
+            } else {
+              /* Keep full declared storage for named bitfields: local and global initialization may
+                 need to clear the whole object. Unnamed bitfields need only their actual bit
+                 extent. */
+              if (named_p && raw_end < base + member_size) raw_end = base + member_size;
+              if (raw_end < (bit_pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT)
+                raw_end = (bit_pos + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT;
+            }
           }
           if (anon_process_p) update_members_offset (decl->decl_spec.type, decl->offset);
         }
+      overall_size = raw_end;
     }
   }
   /* we might need raw_size for alignment calculations */
@@ -7415,13 +7412,14 @@ static node_t get_adjacent_member (node_t member, int next_p) {
 }
 
 static int update_init_object_path (c2m_ctx_t c2m_ctx, size_t mark, struct type *value_type,
-                                    int list_p) {
+                                    int list_p, int *descended_p) {
   init_object_t init_object;
   struct type *el_type;
   node_t size_node;
   mir_llong size_val;
   struct expr *sexpr;
 
+  if (descended_p != NULL) *descended_p = FALSE;
   for (;;) {
     for (;;) {
       if (mark == VARR_LENGTH (init_object_t, init_object_path)) return FALSE;
@@ -7477,6 +7475,7 @@ static int update_init_object_path (c2m_ctx_t c2m_ctx, size_t mark, struct type 
     } else {
       init_object.u.curr_member = NULL;
     }
+    if (descended_p != NULL) *descended_p = TRUE;
     VARR_PUSH (init_object_t, init_object_path, init_object);
   }
 }
@@ -7506,11 +7505,13 @@ static int update_path_and_do (c2m_ctx_t c2m_ctx, int go_inside_p,
   init_object_t init_object;
   mir_llong index;
   struct type *el_type;
+  int descended_p = FALSE, string_array_p = FALSE;
   struct expr *value_expr = value->attr;
 
   if (!update_init_object_path (c2m_ctx, mark, value_expr == NULL ? NULL : value_expr->type,
                                 !go_inside_p || value->code == N_LIST
-                                  || value->code == N_COMPOUND_LITERAL)) {
+                                  || value->code == N_COMPOUND_LITERAL,
+                                &descended_p)) {
     error (c2m_ctx, pos, "excess elements in %s initializer", detail);
     return FALSE;
   }
@@ -7518,10 +7519,10 @@ static int update_path_and_do (c2m_ctx_t c2m_ctx, int go_inside_p,
   init_object = VARR_LAST (init_object_t, init_object_path);
   if (init_object.container_type->mode == TM_ARR) {
     el_type = init_object.container_type->u.arr_type->el_type;
+    string_array_p = descended_p && init_compatible_string_p (value, el_type);
     action (c2m_ctx, NULL,
-            (init_compatible_string_p (value, el_type)
-               ? &init_object.container_type
-               : &init_object.container_type->u.arr_type->el_type),
+            (string_array_p ? &init_object.container_type
+                            : &init_object.container_type->u.arr_type->el_type),
             value, const_only_p, FALSE);
   } else if (init_object.container_type->mode == TM_STRUCT
              || init_object.container_type->mode == TM_UNION) {
@@ -7535,6 +7536,9 @@ static int update_path_and_do (c2m_ctx_t c2m_ctx, int go_inside_p,
         && *max_index < (index = init_object.u.curr_index))
       *max_index = index;
   }
+  /* A string initializes the whole array element, so its array frame must not affect the path for
+     the next element. */
+  if (string_array_p) VARR_POP (init_object_t, init_object_path);
   return TRUE;
 }
 
@@ -7764,6 +7768,11 @@ check_one_value:
   if (initializer->code != N_LIST
       && !(type->mode == TM_ARR
            && init_compatible_string_p (initializer, type->u.arr_type->el_type))) {
+    if ((initializer->code == N_STR || initializer->code == N_STR16 || initializer->code == N_STR32)
+        && type->mode != TM_ARR && type->mode != TM_PTR) {
+      error (c2m_ctx, POS (initializer), "string initializer for non-array type");
+      return;
+    }
     if ((cexpr = initializer->attr)->const_p || initializer->code == N_STR
         || initializer->code == N_STR16 || initializer->code == N_STR32 || !const_only_p) {
       check_assignment_types (c2m_ctx, type, NULL, cexpr, initializer);
@@ -7787,7 +7796,7 @@ check_one_value:
            && ((str = NL_EL (init->u.ops, 1))->code == N_STR || str->code == N_STR16
                || str->code == N_STR32)))
       && type->mode == TM_ARR && init_compatible_string_p (str, type->u.arr_type->el_type)) {
-    len = str->u.s.len;
+    len = str->u.s.len / (str->code == N_STR ? 1 : str->code == N_STR16 ? 2 : 4);
     if (incomplete_type_p (c2m_ctx, type)) {
       assert (len < MIR_INT_MAX);
       type->u.arr_type->size = new_i_node (c2m_ctx, (long) len, POS (type->u.arr_type->size));
@@ -8613,7 +8622,7 @@ static void check (c2m_ctx_t c2m_ctx, node_t r, node_t context) {
     arr_type->el_type->pos_node = r;
     arr_type->el_type->mode = TM_BASIC;
     arr_type->el_type->u.basic_type = size == 1 ? TP_CHAR : get_uint_basic_type (size);
-    arr_type->size = new_i_node (c2m_ctx, (long) r->u.s.len, POS (r));
+    arr_type->size = new_i_node (c2m_ctx, (long) (r->u.s.len / size), POS (r));
     check (c2m_ctx, arr_type->size, NULL);
     break;
   }
@@ -11594,7 +11603,7 @@ static void collect_init_els (c2m_ctx_t c2m_ctx, decl_t member_decl, struct type
     initializer = NL_EL (literal->u.ops, 1);
 check_one_value:
   if (initializer->code != N_LIST
-      && !(initializer->code == N_STR && type->mode == TM_ARR
+      && !(type->mode == TM_ARR
            && init_compatible_string_p (initializer, type->u.arr_type->el_type))) {
     cexpr = initializer->attr;
     /* static or thread local object initialization should be const expr or addr: */
@@ -11959,13 +11968,26 @@ static MIR_item_t get_string_data (c2m_ctx_t c2m_ctx, node_t n) {
   return data;
 }
 
+static int type_has_bitfield_p (c2m_ctx_t c2m_ctx, struct type *type) {
+  if (type->mode == TM_ARR) return type_has_bitfield_p (c2m_ctx, type->u.arr_type->el_type);
+  if (type->mode != TM_STRUCT && type->mode != TM_UNION) return FALSE;
+  for (node_t el = NL_HEAD (NL_EL (type->u.tag_type->u.ops, 1)->u.ops); el != NULL;
+       el = NL_NEXT (el))
+    if (el->code == N_MEMBER) {
+      if (NL_EL (el->u.ops, 3)->code != N_IGNORE
+          || type_has_bitfield_p (c2m_ctx, ((decl_t) el->attr)->decl_spec.type))
+        return TRUE;
+    }
+  return FALSE;
+}
+
 static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
                              const char *global_name, mir_size_t size, int local_p) {
   gen_ctx_t gen_ctx = c2m_ctx->gen_ctx;
   MIR_context_t ctx = c2m_ctx->ctx;
   op_t val;
   size_t str_len;
-  mir_size_t data_size, el_size, offset = 0, rel_offset = 0, start_offset;
+  mir_size_t data_size, offset = 0, rel_offset = 0;
   init_el_t init_el, next_init_el;
   MIR_reg_t base;
   MIR_type_t t;
@@ -11983,6 +12005,10 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
     assert (var.mir_op.mode == MIR_OP_MEM && var.mir_op.u.mem.index == 0); /*???*/
     offset = var.mir_op.u.mem.disp;
     base = var.mir_op.u.mem.base;
+    /* Bitfield stores preserve the other bits in their declared storage unit.  Clear aggregates
+       containing bitfields first, including omitted nested aggregates and padding. */
+    if (size != 0 && var.decl != NULL && type_has_bitfield_p (c2m_ctx, var.decl->decl_spec.type))
+      gen_memset (c2m_ctx, offset, base, size);
     for (size_t i = init_start; i < VARR_LENGTH (init_el_t, init_els); i++) {
       init_el = VARR_GET (init_el_t, init_els, i);
       t = get_mir_type (c2m_ctx, init_el.el_type);
@@ -12011,8 +12037,7 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
                                                     : init_el.el_type),
                                   0);
         val = cast (c2m_ctx, val, get_mir_type (c2m_ctx, init_el.el_type), FALSE);
-        emit_scalar_assign (c2m_ctx, new_op (init_el.member_decl, mem), &val, t,
-                            i == init_start || rel_offset == init_el.offset);
+        emit_scalar_assign (c2m_ctx, new_op (init_el.member_decl, mem), &val, t, FALSE);
         rel_offset = init_el.offset + _MIR_type_size (ctx, t);
       }
     }
@@ -12030,9 +12055,8 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
        object's first data item exists), and the element's trailing `ref` becomes an anonymous data
        item attached to the sub-object instead of this object -- truncating it.  Constants gen
        position-independently, so pre-genning them does not change output.  The pre-pass covers
-       every element, including bit-fields, to keep pregen_vals aligned; later members of a
-       bit-field group are regenerated inline, which is safe because they are constants.  Indexed
-       parallel to init_els[init_start..]. */
+       every element, including bit-fields, to keep pregen_vals aligned.  Indexed parallel to
+       init_els[init_start..]. */
     VARR_CREATE (MIR_op_t, pregen_vals, alloc, VARR_LENGTH (init_el_t, init_els) - init_start);
     for (size_t k = init_start; k < VARR_LENGTH (init_el_t, init_els); k++) {
       init_el_t init_el = VARR_GET (init_el_t, init_els, k);
@@ -12063,6 +12087,79 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
                 || val.mir_op.mode == MIR_OP_FLOAT || val.mir_op.mode == MIR_OP_DOUBLE
                 || val.mir_op.mode == MIR_OP_LDOUBLE || val.mir_op.mode == MIR_OP_STR
                 || val.mir_op.mode == MIR_OP_REF);
+      }
+      if (init_el.member_decl != NULL && init_el.member_decl->bit_offset >= 0) {
+        mir_size_t group_base = init_el.offset, group_end;
+        size_t group_last = i, group_size;
+        uint8_t *buf;
+        decl_t member_decl = init_el.member_decl;
+
+        if (member_decl->width == 0) continue; /* An unnamed zero-width field. */
+        assert (val.mir_op.mode == MIR_OP_INT || val.mir_op.mode == MIR_OP_UINT);
+        group_end
+          = group_base
+            + (member_decl->bit_offset + member_decl->width + MIR_CHAR_BIT - 1) / MIR_CHAR_BIT;
+        /* Bitfields in one storage unit can have different declared types. Combine all consecutive
+           fields at this offset into one byte array. Do not combine separate union members. */
+        for (size_t j = i + 1; j < VARR_LENGTH (init_el_t, init_els); j++) {
+          next_init_el = VARR_GET (init_el_t, init_els, j);
+          if (init_el.container_type == NULL || init_el.container_type->mode == TM_UNION
+              || next_init_el.offset != group_base
+              || next_init_el.container_type != init_el.container_type
+              || next_init_el.member_decl == NULL || next_init_el.member_decl->bit_offset < 0
+              || next_init_el.member_decl->width <= 0)
+            break;
+          mir_size_t end = next_init_el.offset
+                           + (next_init_el.member_decl->bit_offset + next_init_el.member_decl->width
+                              + MIR_CHAR_BIT - 1)
+                               / MIR_CHAR_BIT;
+          if (group_end < end) group_end = end;
+          group_last = j;
+        }
+        group_size = group_end - group_base;
+        buf = MIR_malloc (alloc, group_size);
+        memset (buf, 0, group_size);
+        for (size_t j = i; j <= group_last; j++) {
+          init_el_t group_el = VARR_GET (init_el_t, init_els, j);
+          decl_t group_decl = group_el.member_decl;
+          MIR_op_t group_val = VARR_GET (MIR_op_t, pregen_vals, j - init_start);
+          uint64_t uval;
+          uint8_t field_buf[8] = {0};
+          size_t field_size = type_size (c2m_ctx, group_decl->decl_spec.type);
+          size_t field_offset = group_el.offset - group_base, copy_size;
+
+          assert (field_size <= sizeof (field_buf));
+          assert (group_val.mode == MIR_OP_INT || group_val.mode == MIR_OP_UINT);
+          if (field_offset >= group_size) continue;
+          copy_size = field_size;
+          if (copy_size > group_size - field_offset) copy_size = group_size - field_offset;
+          /* Preserve fields already merged into this storage unit.  Starting with the existing
+             bytes also makes a later duplicate initializer replace, rather than OR into,
+             an earlier value. */
+          memcpy (field_buf, buf + field_offset, copy_size);
+          memcpy (&uval, field_buf, sizeof (uval));
+          add_bit_field (c2m_ctx, &uval, group_val.u.u, group_decl);
+          memcpy (field_buf, &uval, sizeof (field_buf));
+          memcpy (buf + field_offset, field_buf, copy_size);
+        }
+        if (rel_offset < group_base) { /* fill the gap before the group: */
+          data = MIR_new_bss (ctx, global_name, group_base - rel_offset);
+          if (global_name != NULL) var.decl->u.item = data;
+          global_name = NULL;
+          rel_offset = group_base;
+        }
+        if (rel_offset < group_end) {
+          mir_size_t emit_start = rel_offset;
+
+          data = MIR_new_data (ctx, global_name, MIR_T_U8, group_end - emit_start,
+                               buf + (emit_start - group_base));
+          if (global_name != NULL) var.decl->u.item = data;
+          global_name = NULL;
+          rel_offset = group_end;
+        }
+        MIR_free (alloc, buf);
+        i = group_last;
+        continue;
       }
       if (rel_offset < init_el.offset) { /* fill the gap: */
         data = MIR_new_bss (ctx, global_name, init_el.offset - rel_offset);
@@ -12108,30 +12205,8 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
           float f;
           double d;
           long double ld;
-          uint8_t data[8];
         } u;
-        start_offset = 0;
-        el_size = data_size = _MIR_type_size (ctx, t);
-        if (init_el.member_decl != NULL && init_el.member_decl->bit_offset >= 0) {
-          uint64_t uval = 0;
-
-          assert (val.mir_op.mode == MIR_OP_INT || val.mir_op.mode == MIR_OP_UINT);
-          assert (init_el.member_decl->bit_offset % 8 == 0); /* first in the group of bitfields */
-          start_offset = init_el.member_decl->bit_offset / 8;
-          add_bit_field (c2m_ctx, &uval, val.mir_op.u.u, init_el.member_decl);
-          for (; i + 1 < VARR_LENGTH (init_el_t, init_els); i++, init_el = next_init_el) {
-            next_init_el = VARR_GET (init_el_t, init_els, i + 1);
-            if (next_init_el.offset != init_el.offset) break;
-            if (next_init_el.member_decl->bit_offset == init_el.member_decl->bit_offset) continue;
-            val = val_gen (c2m_ctx, next_init_el.init);
-            assert (val.mir_op.mode == MIR_OP_INT || val.mir_op.mode == MIR_OP_UINT);
-            add_bit_field (c2m_ctx, &uval, val.mir_op.u.u, next_init_el.member_decl);
-          }
-          val.mir_op.u.u = uval;
-          if (i + 1 < VARR_LENGTH (init_el_t, init_els)
-              && next_init_el.offset - init_el.offset < data_size)
-            data_size = next_init_el.offset - init_el.offset;
-        }
+        data_size = _MIR_type_size (ctx, t);
         switch (t) {
         case MIR_T_I8: u.i8 = (int8_t) val.mir_op.u.i; break;
         case MIR_T_U8: u.u8 = (uint8_t) val.mir_op.u.u; break;
@@ -12146,16 +12221,7 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
         case MIR_T_LD: u.ld = val.mir_op.u.ld; break;
         default: assert (FALSE);
         }
-        if (start_offset == 0 && data_size == el_size) {
-          data = MIR_new_data (ctx, global_name, t, 1, &u);
-        } else {
-          for (mir_size_t byte_num = start_offset; byte_num < data_size; byte_num++) {
-            if (byte_num == start_offset)
-              data = MIR_new_data (ctx, global_name, MIR_T_U8, 1, &u.data[byte_num]);
-            else
-              MIR_new_data (ctx, NULL, MIR_T_U8, 1, &u.data[byte_num]);
-          }
-        }
+        data = MIR_new_data (ctx, global_name, t, 1, &u);
       } else if (init_el.el_type->mode == TM_ARR) {
         data_size = raw_type_size (c2m_ctx, init_el.el_type);
         str_len = val.mir_op.u.str.len;
@@ -12316,13 +12382,8 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
   case N_CH16:
   case N_CH32: ll = r->u.ul; goto int_val;
   case N_STR16:
-  case N_STR32: res = new_op (NULL, MIR_new_ref_op (ctx, get_string_data (c2m_ctx, r))); break;
-  case N_STR:
-    res
-      = new_op (NULL,
-                MIR_new_str_op (ctx, (MIR_str_t){r->u.s.len, r->u.s.s}));  //???what to do with decl
-                                                                           // and str in initializer
-    break;
+  case N_STR32:
+  case N_STR: res = new_op (NULL, MIR_new_str_op (ctx, (MIR_str_t){r->u.s.len, r->u.s.s})); break;
   case N_COMMA:
     gen (c2m_ctx, NL_HEAD (r->u.ops), NULL, NULL, FALSE, NULL, NULL);
     res = gen (c2m_ctx, NL_EL (r->u.ops, 1), true_label, false_label,
@@ -12828,8 +12889,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     int local_p
       = decl->scope != top_scope && !decl->decl_spec.static_p && !decl->decl_spec.thread_local_p;
     gen_initializer (c2m_ctx, init_start, var, global_name,
-                     (local_p ? raw_type_size : type_size) (c2m_ctx, decl->decl_spec.type),
-                     local_p);
+                     (local_p ? var_size : type_size) (c2m_ctx, decl->decl_spec.type), local_p);
     VARR_TRUNC (init_el_t, init_els, init_start);
     if (var.mir_op.mode == MIR_OP_REF) var.mir_op.u.ref = var.decl->u.item;
     res = var;
@@ -13159,7 +13219,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
           && !decl->asm_p) {
         if (initializer->code == N_IGNORE) {
           if (decl->scope != top_scope && decl->decl_spec.static_p) {
-            decl->u.item = MIR_new_bss (ctx, name, raw_type_size (c2m_ctx, decl->decl_spec.type));
+            decl->u.item = MIR_new_bss (ctx, name, type_size (c2m_ctx, decl->decl_spec.type));
           } else if (decl->scope == top_scope
                      && symbol_find (c2m_ctx, S_REGULAR, id, top_scope, &sym)
                      && ((curr_decl = sym.def_node->attr)->u.item == NULL
@@ -13172,7 +13232,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
                 break;
             }
             if (i >= VARR_LENGTH (node_t, sym.defs)) /* No item yet or no decl with intializer: */
-              decl->u.item = MIR_new_bss (ctx, name, raw_type_size (c2m_ctx, decl->decl_spec.type));
+              decl->u.item = MIR_new_bss (ctx, name, type_size (c2m_ctx, decl->decl_spec.type));
           } else if (decl->scope != top_scope && !decl->decl_spec.static_p
                      && !decl->decl_spec.thread_local_p && decl->used_p
                      && integer_type_p (decl->decl_spec.type)) {
@@ -13229,7 +13289,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
           int local_p = (decl->scope != top_scope && !decl->decl_spec.static_p
                          && !decl->decl_spec.thread_local_p);
           gen_initializer (c2m_ctx, init_start, var, name,
-                           (local_p ? raw_type_size : type_size) (c2m_ctx, decl->decl_spec.type),
+                           (local_p ? var_size : type_size) (c2m_ctx, decl->decl_spec.type),
                            local_p);
           VARR_TRUNC (init_el_t, init_els, init_start);
         }
