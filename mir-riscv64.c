@@ -122,6 +122,13 @@ static uint8_t *push_insns (VARR (uint8_t) * insn_varr, const void *pat, size_t 
   return VARR_ADDR (uint8_t, insn_varr) + VARR_LENGTH (uint8_t, insn_varr) - pat_len;
 }
 
+static void or_insn32 (uint8_t *addr, uint32_t mask) {
+  uint32_t insn;
+  memcpy (&insn, addr, sizeof (insn));
+  insn |= mask;
+  memcpy (addr, &insn, sizeof (insn));
+}
+
 #define MAX_JUMP_CODE 6 /* in insns */
 /* Possible combinations: jal (20-bits); auipc+jalr (32-bits); auipc+ld+jalr+64-bit abs address: */
 void *_MIR_get_thunk (MIR_context_t ctx) {
@@ -149,7 +156,7 @@ static int get_jump_code (uint32_t *insns, void *to, int64_t offset, int temp_ha
     insns[1]
       = 0x0003003 | (16 << 20) | (temp_hard_reg << 7) | (temp_hard_reg << 15); /* ld t,16(t) */
     insns[2] = 0x67 | (temp_hard_reg << 15);                                   /* jalr t */
-    *(void **) &insns[4] = to;
+    memcpy (&insns[4], &to, sizeof (to));
     return 24;
   }
 }
@@ -164,9 +171,11 @@ static void *get_jump_addr (uint32_t *insns) { /* see get_jump_code */
     int32_t hi = (int32_t) insns[0] & 0xfffff000, low = (int32_t) insns[1] >> 20;
     return (int8_t *) insns + hi + low;
   } else {
+    void *to;
     assert ((insns[0] & ~0xf80) == 0x17 && (insns[1] & ~0xf8f80) == (0x0003003 | (16 << 20))
             && (insns[2] & 0x7f) == 0x67);
-    return *(void **) &insns[4];
+    memcpy (&to, &insns[4], sizeof (to));
+    return to;
   }
 }
 
@@ -266,10 +275,12 @@ static void gen_blk_mov (VARR (uint8_t) * insn_varr, size_t offset, size_t addr_
     /* 3c: */ 0x0000006f, /* jal	zero,0 */
   };
   if (offset < (1 << 11) && addr_offset < (1 << 11) && qwords < (1 < 11)) {
-    uint32_t *addr = (uint32_t *) push_insns (insn_varr, blk_mov_pat, sizeof (blk_mov_pat));
-    addr[0] |= get_i_format_imm (offset);
-    addr[1] |= get_i_format_imm (addr_offset);
-    addr[3] |= get_i_format_imm (qwords);
+    size_t start = VARR_LENGTH (uint8_t, insn_varr);
+    push_insns (insn_varr, blk_mov_pat, sizeof (blk_mov_pat));
+    uint8_t *addr = VARR_ADDR (uint8_t, insn_varr) + start;
+    or_insn32 (addr + 0 * sizeof (uint32_t), get_i_format_imm (offset));
+    or_insn32 (addr + 1 * sizeof (uint32_t), get_i_format_imm (addr_offset));
+    or_insn32 (addr + 3 * sizeof (uint32_t), get_i_format_imm (qwords));
   } else {
     size_t start = VARR_LENGTH (uint8_t, insn_varr), data_start, data_bound;
     push_insns (insn_varr, blk_mov_pat2, sizeof (blk_mov_pat2));
@@ -279,11 +290,11 @@ static void gen_blk_mov (VARR (uint8_t) * insn_varr, size_t offset, size_t addr_
     push_insns (insn_varr, &addr_offset, sizeof (addr_offset));
     push_insns (insn_varr, &qwords, sizeof (qwords));
     data_bound = VARR_LENGTH (uint8_t, insn_varr);
-    uint32_t *addr = (uint32_t *) (VARR_ADDR (uint8_t, insn_varr) + start);
-    addr[1] |= get_i_format_imm (data_start - start /* - 4*/);
-    addr[3] |= get_i_format_imm (data_start - start + 8 /* - 12 + 8*/);
-    addr[6] |= get_i_format_imm (data_start - start + 16 /*- 24 + 16*/);
-    addr[15] |= get_j_format_imm (data_bound - start - 15 /* #insns before jal */ * 4);
+    uint8_t *addr = VARR_ADDR (uint8_t, insn_varr) + start;
+    or_insn32 (addr + 1 * sizeof (uint32_t), get_i_format_imm (data_start - start /* - 4*/));
+    or_insn32 (addr + 3 * sizeof (uint32_t), get_i_format_imm (data_start - start + 8 /* - 12 + 8*/));
+    or_insn32 (addr + 6 * sizeof (uint32_t), get_i_format_imm (data_start - start + 16 /*- 24 + 16*/));
+    or_insn32 (addr + 15 * sizeof (uint32_t), get_j_format_imm (data_bound - start - 15 /* #insns before jal */ * 4));
   }
 }
 
@@ -489,8 +500,9 @@ void *_MIR_get_ff_call (MIR_context_t ctx, size_t nres, MIR_type_t *res_types, s
   blk_offset = (blk_offset + 15) / 16 * 16;
   if (blk_offset != 0) sp_offset = blk_offset;
   int imm = -(int) sp_offset, imm12 = (imm << 20) >> 20, imm20 = ((imm - imm12) >> 12) << 12;
-  ((uint32_t *) (&VARR_ADDR (uint8_t, code)[len]))[0] |= get_u_format_imm (imm20); /* lui */
-  ((uint32_t *) (&VARR_ADDR (uint8_t, code)[len]))[1] |= get_i_format_imm (imm12); /* addi */
+  or_insn32 (&VARR_ADDR (uint8_t, code)[len], get_u_format_imm (imm20)); /* lui */
+  or_insn32 (&VARR_ADDR (uint8_t, code)[len + sizeof (uint32_t)],
+             get_i_format_imm (imm12)); /* addi */
   push_insns (code, &call, sizeof (call));
   if (sp_offset < (1 << 11)) {
     pat = add_sp_pat | get_i_format_imm (sp_offset);
@@ -498,9 +510,9 @@ void *_MIR_get_ff_call (MIR_context_t ctx, size_t nres, MIR_type_t *res_types, s
   } else {
     len = VARR_LENGTH (uint8_t, code);
     push_insns (code, long_sp_add_pat, sizeof (long_sp_add_pat));
-    ((uint32_t *) (&VARR_ADDR (uint8_t, code)[len]))[0] |= get_u_format_imm ((int) sp_offset >> 12);
-    ((uint32_t *) (&VARR_ADDR (uint8_t, code)[len]))[1]
-      |= get_i_format_imm ((int) sp_offset & 0xfff);
+    or_insn32 (&VARR_ADDR (uint8_t, code)[len], get_u_format_imm ((int) sp_offset >> 12));
+    or_insn32 (&VARR_ADDR (uint8_t, code)[len + sizeof (uint32_t)],
+               get_i_format_imm ((int) sp_offset & 0xfff));
   }
   n_xregs = n_fregs = 0;
   for (size_t i = 0; i < nres; i++) { /* results */
@@ -1189,8 +1201,10 @@ void *_MIR_get_bb_wrapper (MIR_context_t ctx, void *data, void *hook_address) {
   offset = VARR_LENGTH (uint8_t, code) - args_start;
   push_insns (code, &data, sizeof (data));
   push_insns (code, &hook_address, sizeof (hook_address));
-  ((uint32_t *) (VARR_ADDR (uint8_t, code) + args_start))[1] |= get_i_format_imm (offset);
-  ((uint32_t *) (VARR_ADDR (uint8_t, code) + args_start))[2] |= get_i_format_imm (offset + 8);
+  or_insn32 (VARR_ADDR (uint8_t, code) + args_start + 1 * sizeof (uint32_t),
+             get_i_format_imm (offset));
+  or_insn32 (VARR_ADDR (uint8_t, code) + args_start + 2 * sizeof (uint32_t),
+             get_i_format_imm (offset + 8));
   res_code = _MIR_publish_code (ctx, VARR_ADDR (uint8_t, code), VARR_LENGTH (uint8_t, code));
 #if 0
   if (getenv ("MIR_code_dump") != NULL)
