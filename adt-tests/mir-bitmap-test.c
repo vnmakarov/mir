@@ -103,6 +103,35 @@ int main (void) {
   status &= bitmap_bit_p (b3, 120);
   status &= bitmap_bit_count (b3) == 3;
 
+  /* The ops must also report a change when the truncation removes nonzero
+     destination words the operation loop did not visit (DST longer than all
+     sources), and must not report one when the removed words are zero. */
+  bitmap_clear (b4);
+  bitmap_set_bit_p (b4, 5);
+  bitmap_set_bit_p (b4, 200);
+  bitmap_clear (b1);
+  bitmap_clear (b2);
+  bitmap_clear (b3);
+  bitmap_set_bit_p (b1, 5);
+  bitmap_set_bit_p (b2, 5);
+  status &= bitmap_and (b4, b1, b2); /* bit 200 is removed by truncation */
+  status &= !bitmap_bit_p (b4, 200);
+  status &= bitmap_equal_p (b4, b1);
+
+  bitmap_clear (b4);
+  bitmap_set_bit_p (b4, 5);
+  bitmap_set_bit_p (b4, 200);
+  status &= bitmap_ior_and (b4, b1, b2, b3); /* bit 200 is removed */
+  status &= !bitmap_bit_p (b4, 200);
+  status &= bitmap_equal_p (b4, b1);
+
+  bitmap_clear (b4);
+  bitmap_set_bit_p (b4, 5);
+  bitmap_set_bit_p (b4, 200);
+  bitmap_clear_bit_p (b4, 200); /* b4: {5}, but still 4 words */
+  status &= !bitmap_and (b4, b1, b2); /* removed words are zero: no change */
+  status &= bitmap_equal_p (b4, b1);
+
   bitmap_clear (b1);
   status &= bitmap_set_bit_range_p (b1, 1, 62);
   for (int i = 1; i <= 62; i++) status &= bitmap_clear_bit_p (b1, i);
