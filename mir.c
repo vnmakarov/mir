@@ -883,6 +883,15 @@ static void remove_all_modules (MIR_context_t ctx) {
 void MIR_other_finish (MIR_context_t ctx) {
   if (ctx->string_ctx == NULL) return; /* already called */
   interp_finish (ctx);
+  /* Report an unfinished func/module now: remove_all_modules and the string_finish below free the
+     func/module and the strings they name, so reading their names afterwards would be a
+     use-after-free.  */
+  if (curr_func != NULL)
+    MIR_get_error_func (ctx) (MIR_finish_error, "finish when function %s is not finished",
+                              curr_func->name);
+  if (curr_module != NULL)
+    MIR_get_error_func (ctx) (MIR_finish_error, "finish when module %s is not finished",
+                              curr_module->name);
   remove_all_modules (ctx);
   HTAB_DESTROY (MIR_item_t, module_item_tab);
   VARR_DESTROY (MIR_module_t, modules_to_link);
@@ -907,12 +916,6 @@ void MIR_other_finish (MIR_context_t ctx) {
   simplify_finish (ctx);
   VARR_DESTROY (size_t, insn_nops);
   hard_reg_name_finish (ctx);
-  if (curr_func != NULL)
-    MIR_get_error_func (ctx) (MIR_finish_error, "finish when function %s is not finished",
-                              curr_func->name);
-  if (curr_module != NULL)
-    MIR_get_error_func (ctx) (MIR_finish_error, "finish when module %s is not finished",
-                              curr_module->name);
   MIR_free (ctx->alloc, ctx->string_ctx);
   MIR_free (ctx->alloc, ctx->alias_ctx);
   ctx->string_ctx = NULL;
@@ -6007,6 +6010,9 @@ static void scan_error (MIR_context_t ctx, const char *format, ...) {
   sprintf (message, "ln %lu: ", (unsigned long) curr_lno);
   VARR_PUSH_ARR (char, error_msg_buf, message, strlen (message));
   len = vsnprintf (message, sizeof (message), format, va);
+  /* vsnprintf returns the length the message would have had, which can exceed the space actually
+     stored in message; push only what is there to avoid reading past the end of stack buffer. */
+  if (len > sizeof (message) - 1) len = sizeof (message) - 1;
   VARR_PUSH_ARR (char, error_msg_buf, message, len);
   VARR_PUSH_ARR (char, error_msg_buf, "\n", 2); /* add '\n' and '\0' */
   va_end (va);

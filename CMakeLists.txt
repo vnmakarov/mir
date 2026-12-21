@@ -109,11 +109,19 @@ target_include_directories(htab_test PRIVATE ${PROJECT_SOURCE_DIR})
 add_executable (reduce_test "adt-tests/mir-reduce-test.c")
 target_include_directories(reduce_test PRIVATE ${PROJECT_SOURCE_DIR})
 
+add_executable (reduce_malformed_test "adt-tests/mir-reduce-malformed-test.c")
+target_include_directories(reduce_malformed_test PRIVATE ${PROJECT_SOURCE_DIR})
+
+add_executable (varr_oom_test "adt-tests/mir-varr-oom-test.c")
+target_include_directories(varr_oom_test PRIVATE ${PROJECT_SOURCE_DIR})
+
 add_test(varr-test varr_test)
 add_test(dlist-test dlist_test)
 add_test(bitmap-test bitmap_test)
 add_test(htab-test htab_test)
 add_test(reduce-test reduce_test ${PROJECT_SOURCE_DIR}/c2mir/c2mir.c)
+add_test(reduce-malformed-test reduce_malformed_test)
+add_test(varr-oom-test varr_oom_test)
 
 # ------------------ MIR utility tests ------------------------
 add_executable (simplify_test "mir-tests/simplify.c")

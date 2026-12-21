@@ -343,8 +343,9 @@ clean-b2ctab:
 
 .PHONY: clean-adt-tests
 .PHONY: adt-test varr-test dlist-test bitmap-test htab-test reduce-test
+.PHONY: reduce-malformed-test varr-oom-test
 
-adt-test: varr-test dlist-test bitmap-test htab-test reduce-test
+adt-test: varr-test dlist-test bitmap-test htab-test reduce-test reduce-malformed-test varr-oom-test
 
 varr-test: $(BUILD_DIR)/adt-tests
 	$(COMPILE_AND_LINK) $(SRC_DIR)/adt-tests/mir-varr-test.c $(EXEO)$(BUILD_DIR)/adt-tests/varr-test$(EXE)
@@ -366,13 +367,22 @@ reduce-test: $(BUILD_DIR)/adt-tests
 	$(COMPILE_AND_LINK) $(SRC_DIR)/adt-tests/mir-reduce-test.c $(EXEO)$(BUILD_DIR)/adt-tests/reduce-test$(EXE)
 	$(BUILD_DIR)/adt-tests/reduce-test$(EXE) $(SRC_DIR)/c2mir/c2mir.c
 
+reduce-malformed-test: $(BUILD_DIR)/adt-tests
+	$(COMPILE_AND_LINK) $(SRC_DIR)/adt-tests/mir-reduce-malformed-test.c $(EXEO)$(BUILD_DIR)/adt-tests/reduce-malformed-test$(EXE)
+	$(BUILD_DIR)/adt-tests/reduce-malformed-test$(EXE)
+
+varr-oom-test: $(BUILD_DIR)/adt-tests
+	$(COMPILE_AND_LINK) $(SRC_DIR)/adt-tests/mir-varr-oom-test.c $(EXEO)$(BUILD_DIR)/adt-tests/varr-oom-test$(EXE)
+	$(BUILD_DIR)/adt-tests/varr-oom-test$(EXE)
+
 $(BUILD_DIR)/adt-tests:
 	mkdir -p $@
 
 clean-adt-tests:
 	$(RM) $(BUILD_DIR)/adt-tests/varr-test$(EXE) $(BUILD_DIR)/adt-tests/dlist-test$(EXE)
-	$(RM) $(BUILD_DIR)/adt-tests/bitmap-test$(EXE)
-	$(RM) $(BUILD_DIR)/adt-tests/htab-test$(EXE) $(BUILD_DIR)/adt-tests/reduce-test$(EXE)
+	$(RM) $(BUILD_DIR)/adt-tests/bitmap-test$(EXE) $(BUILD_DIR)/adt-tests/htab-test$(EXE)
+	$(RM) $(BUILD_DIR)/adt-tests/reduce-test$(EXE) $(BUILD_DIR)/adt-tests/reduce-malformed-test$(EXE)
+	$(RM) $(BUILD_DIR)/adt-tests/varr-oom-test$(EXE)
 
 # ------------------ Common for MIR tests ---------------------
 

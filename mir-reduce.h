@@ -122,8 +122,7 @@ static inline void _reduce_uint_write (struct reduce_data *data, uint32_t u) {
   int n;
 
   assert (u < (1 << 7 * 4));
-  for (n = 1; n <= 4 && u >= (1u << 7 * n); n++)
-    ;
+  for (n = 1; n <= 4 && u >= (1u << 7 * n); n++);
   _reduce_put (data, (1 << (8 - n)) | ((u >> (n - 1) * 8) & 0xff)); /* tag */
   for (int i = 2; i <= n; i++) _reduce_put (data, (u >> (n - i) * 8) & 0xff);
 }
@@ -133,8 +132,7 @@ static inline int64_t _reduce_uint_read (reduce_reader_t reader, void *aux_data)
   uint32_t u, v;
 
   if (r < 0) return -1;
-  for (u = (uint32_t) r, n = 1; n <= 4 && (u >> (8 - n)) != 1; n++)
-    ;
+  for (u = (uint32_t) r, n = 1; n <= 4 && (u >> (8 - n)) != 1; n++);
   assert ((u >> (8 - n)) == 1);
   v = u & (0xff >> n);
   for (i = 1; i < n; i++) {
@@ -260,8 +258,7 @@ static inline void _reduce_dict_add (struct reduce_data *data, uint32_t pos) {
   if ((curr = _reduce_get_new_el (data)) == UINT32_MAX) { /* rare case: use last if any */
     for (prev = UINT32_MAX, curr = encode_data->table[hash].head;
          curr != UINT32_MAX && encode_data->table[curr].next != UINT32_MAX;
-         prev = curr, curr = encode_data->table[curr].next)
-      ;
+         prev = curr, curr = encode_data->table[curr].next);
     if (curr == UINT32_MAX) return; /* no more free els */
     if (prev != UINT32_MAX)
       encode_data->table[prev].next = encode_data->table[curr].next;
@@ -405,9 +402,14 @@ static inline int reduce_decode_get (struct reduce_data *data) {
       ref_len += _REDUCE_START_LEN - 1;
       if ((r = _reduce_uint_read (reader, data->aux_data)) < 0) break;
       ref_ind = (uint32_t) r;
-      if (curr_ind < ref_ind) break;
+      /* A reference must point at an already decoded symbol: ref_ind == 0 would read the
+         uninitialized ind2pos[curr_ind], and ref_ind greater than the number of decoded symbols is
+         out of range.  */
+      if (ref_ind == 0 || curr_ind < ref_ind) break;
       sym_pos = decode_data->ind2pos[curr_ind - ref_ind];
-      if (sym_pos + ref_len > _REDUCE_BUF_LEN) break;
+      /* Check both the source (sym_pos) and the destination (pos) against the buffer end; checking
+         only the source lets a crafted stream write a back-reference past the end of buf.  */
+      if (sym_pos + ref_len > _REDUCE_BUF_LEN || pos + ref_len > _REDUCE_BUF_LEN) break;
       memcpy (&data->buf[pos], &data->buf[sym_pos], ref_len);
       decode_data->ind2pos[curr_ind++] = pos;
       pos += ref_len;
