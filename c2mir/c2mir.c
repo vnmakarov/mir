@@ -11933,16 +11933,23 @@ static void emit_scalar_assign (c2m_ctx_t c2m_ctx, op_t var, op_t *val, MIR_type
   }
 }
 
+/* Pack the bit field's `width` bits of `v` into the 64-bit image `u` of a
+   storage unit holding several bit fields.  The image is the unit's byte
+   array as read natively into a uint64_t: buf[0] is the least significant
+   byte on little-endian and the most significant byte on big-endian.  A
+   field's bit_offset is counted from buf[0]'s low-address end, and a load of
+   any declared type from the unit base sees buf[0] at its most significant
+   end on big-endian, so the field's position in `u` is determined by
+   bit_offset and width alone -- not by the field's declared type size. */
 static void add_bit_field (c2m_ctx_t c2m_ctx, uint64_t *u, uint64_t v, decl_t member_decl) {
   uint64_t mask, mask2;
   int bit_offset = member_decl->bit_offset, width = member_decl->width;
-  size_t MIR_UNUSED size = type_size (c2m_ctx, member_decl->decl_spec.type) * MIR_CHAR_BIT;
 
   mask = 0xffffffffffffffff >> (64 - width);
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
   mask2 = ~(mask << bit_offset);
 #else
-  mask2 = ~(mask << (size - bit_offset - width));
+  mask2 = ~(mask << (64 - bit_offset - width));
 #endif
   *u &= mask2;
   if (signed_integer_type_p (member_decl->decl_spec.type)) {
@@ -11953,7 +11960,7 @@ static void add_bit_field (c2m_ctx_t c2m_ctx, uint64_t *u, uint64_t v, decl_t me
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
   v <<= bit_offset;
 #else
-  v <<= size - bit_offset - width;
+  v <<= 64 - bit_offset - width;
 #endif
   *u |= v;
 }
@@ -12140,6 +12147,7 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
           group_last = j;
         }
         group_size = group_end - group_base;
+        assert (group_size <= sizeof (uint64_t));
         buf = MIR_malloc (alloc, group_size);
         memset (buf, 0, group_size);
         for (size_t j = i; j <= group_last; j++) {
@@ -12148,22 +12156,19 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
           MIR_op_t group_val = VARR_GET (MIR_op_t, pregen_vals, j - init_start);
           uint64_t uval;
           uint8_t field_buf[8] = {0};
-          size_t field_size = type_size (c2m_ctx, group_decl->decl_spec.type);
-          size_t field_offset = group_el.offset - group_base, copy_size;
 
-          assert (field_size <= sizeof (field_buf));
           assert (group_val.mode == MIR_OP_INT || group_val.mode == MIR_OP_UINT);
-          if (field_offset >= group_size) continue;
-          copy_size = field_size;
-          if (copy_size > group_size - field_offset) copy_size = group_size - field_offset;
           /* Preserve fields already merged into this storage unit.  Starting with the existing
              bytes also makes a later duplicate initializer replace, rather than OR into,
-             an earlier value. */
-          memcpy (field_buf, buf + field_offset, copy_size);
+             an earlier value.  Merge through the whole unit image, not only through the bytes
+             of the field's declared type: a field's bits can lie beyond those bytes (a char
+             field packed into a larger unit), and add_bit_field addresses the bits through
+             the full image. */
+          memcpy (field_buf, buf, group_size);
           memcpy (&uval, field_buf, sizeof (uval));
           add_bit_field (c2m_ctx, &uval, group_val.u.u, group_decl);
           memcpy (field_buf, &uval, sizeof (field_buf));
-          memcpy (buf + field_offset, field_buf, copy_size);
+          memcpy (buf, field_buf, group_size);
         }
         if (rel_offset < group_base) { /* fill the gap before the group: */
           data = MIR_new_bss (ctx, global_name, group_base - rel_offset);
