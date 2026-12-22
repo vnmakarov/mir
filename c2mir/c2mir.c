@@ -1274,8 +1274,10 @@ static void set_string_val (c2m_ctx_t c2m_ctx, token_t t, VARR (char) * temp, in
           (c2m_options->pedantic_p ? error : warning) (c2m_ctx, t->pos,
                                                        "too big hexadecimal char 0x%x", v);
         curr_c = max_char;
+        last_c = curr_c;
+      } else {
+        last_c = curr_c = v;
       }
-      last_c = curr_c = v;
       i--;
       break;
     }

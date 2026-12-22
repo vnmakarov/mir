@@ -123,6 +123,7 @@ static inline void _reduce_uint_write (struct reduce_data *data, uint32_t u) {
 
   assert (u < (1 << 7 * 4));
   for (n = 1; n <= 4 && u >= (1u << 7 * n); n++);
+  if (n > 4) n = 4; /* defensive clamp: unreachable per assert above, avoids UB shift */
   _reduce_put (data, (1 << (8 - n)) | ((u >> (n - 1) * 8) & 0xff)); /* tag */
   for (int i = 2; i <= n; i++) _reduce_put (data, (u >> (n - i) * 8) & 0xff);
 }
@@ -133,7 +134,7 @@ static inline int64_t _reduce_uint_read (reduce_reader_t reader, void *aux_data)
 
   if (r < 0) return -1;
   for (u = (uint32_t) r, n = 1; n <= 4 && (u >> (8 - n)) != 1; n++);
-  assert ((u >> (8 - n)) == 1);
+  if (n > 4) return -1; /* malformed tag byte: no 0x10..0xff marker bit (rejects 0x00-0x0f) */
   v = u & (0xff >> n);
   for (i = 1; i < n; i++) {
     if ((r = _reduce_get (reader, aux_data)) < 0) return -1;
@@ -410,6 +411,9 @@ static inline int reduce_decode_get (struct reduce_data *data) {
       /* Check both the source (sym_pos) and the destination (pos) against the buffer end; checking
          only the source lets a crafted stream write a back-reference past the end of buf.  */
       if (sym_pos + ref_len > _REDUCE_BUF_LEN || pos + ref_len > _REDUCE_BUF_LEN) break;
+      /* A back-reference must not overlap the destination region: require the source to end at or
+         before the current write position (the encoder never emits overlapping refs). */
+      if (sym_pos + ref_len > pos) break;
       memcpy (&data->buf[pos], &data->buf[sym_pos], ref_len);
       decode_data->ind2pos[curr_ind++] = pos;
       pos += ref_len;

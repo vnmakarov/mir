@@ -183,6 +183,7 @@ static void *open_lib (const char *dir, const char *name) {
 
 static void process_extra_lib (char *lib_name) {
   lib_t lib;
+  lib.handler = NULL;
 
   lib.name = lib_name;
   for (size_t i = 0; i < VARR_LENGTH (char_ptr_t, lib_dirs); i++)
