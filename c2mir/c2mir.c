@@ -1842,6 +1842,23 @@ static void destringify (const char *repr, VARR (char) * to) {
 }
 
 /* TS - vector, T defines position for empty vector */
+/* True when the backslash at s is followed by a character that forms an escape sequence, looking at
+   s[1] first and only then at the first character of an immediately adjacent next token. */
+static int escape_following_p (const char *s, VARR (token_t) * ts, size_t i) {
+  int c;
+
+  if (s[1] != 0) {
+    c = (unsigned char) s[1];
+  } else if (i + 1 < VARR_LENGTH (token_t, ts) && VARR_GET (token_t, ts, i + 1)->code != ' '
+             && VARR_GET (token_t, ts, i + 1)->code != '\n') {
+    c = (unsigned char) VARR_GET (token_t, ts, i + 1)->repr[0];
+  } else {
+    return FALSE;
+  }
+  return (c == '\\' || c == 'a' || c == 'b' || c == 'f' || c == 'n' || c == 'r' || c == 'v'
+          || c == 't' || c == '?' || c == 'e' || ('0' <= c && c <= '7') || c == 'x' || c == 'X');
+}
+
 static token_t token_stringify (c2m_ctx_t c2m_ctx, token_t t, VARR (token_t) * ts) {
   if (VARR_LENGTH (token_t, ts) != 0) t = VARR_GET (token_t, ts, 0);
   t = new_node_token (c2m_ctx, t->pos, "", T_STR, new_str_node (c2m_ctx, N_STR, empty_str, t->pos));
@@ -1852,16 +1869,18 @@ static token_t token_stringify (c2m_ctx_t c2m_ctx, token_t t, VARR (token_t) * t
     if (VARR_GET (token_t, ts, i)->code == ' ' || VARR_GET (token_t, ts, i)->code == '\n') {
       VARR_PUSH (char, temp_string, ' ');
     } else {
-      for (const char *s = VARR_GET (token_t, ts, i)->repr; *s != 0; s++) {
-        int c = VARR_LENGTH (token_t, ts) == i + 1 ? '\0' : VARR_GET (token_t, ts, i + 1)->repr[0];
+      {
+        int in_literal
+          = VARR_GET (token_t, ts, i)->code == T_STR || VARR_GET (token_t, ts, i)->code == T_CH;
 
-        /* It is an implementation defined behaviour analogous GCC/Clang (see set_string_val): */
-        if (*s == '\"'
-            || (*s == '\\' && c != '\\' && c != 'a' && c != 'b' && c != 'f' && c != 'n' && c != 'r'
-                && c != 'v' && c != 't' && c != '?' && c != 'e' && !('0' <= c && c <= '7')
-                && c != 'x' && c != 'X'))
-          VARR_PUSH (char, temp_string, '\\');
-        VARR_PUSH (char, temp_string, *s);
+        for (const char *s = VARR_GET (token_t, ts, i)->repr; *s != 0; s++) {
+          /* The stringified text is decoded again by set_string_val. Inside a string/char literal
+             every quote and backslash must be escaped, so that e.g. the token "a\nb" stringifies to
+             text containing a backslash, not a real newline. */
+          if (*s == '\"' || (*s == '\\' && (in_literal || !escape_following_p (s, ts, i))))
+            VARR_PUSH (char, temp_string, '\\');
+          VARR_PUSH (char, temp_string, *s);
+        }
       }
     }
   VARR_PUSH (char, temp_string, '"');
@@ -3985,6 +4004,8 @@ DEF_HTAB (tpname_t);
 
 struct parse_ctx {
   int record_level;
+  int expr_depth; /* nesting of parenthesized expressions */
+  int depth_error_reported_p;
   size_t next_token_index;
   token_t curr_token;
   node_t curr_scope;
@@ -4199,7 +4220,18 @@ D (primary_expr) {
       P (compound_stmt);
       r = new_node1 (c2m_ctx, N_STMTEXPR, r);
     } else {
+      /* Each '(' re-enters the whole expression grammar. Unbounded nesting exhausts the stack.
+         Reject it with a diagnostic. */
+      if (++parse_ctx->expr_depth > 256) {
+        parse_ctx->expr_depth--;
+        if (!parse_ctx->depth_error_reported_p) {
+          parse_ctx->depth_error_reported_p = TRUE;
+          syntax_error_core (c2m_ctx, curr_token->pos, "expression nesting too deep");
+        }
+        return err_node;
+      }
       P (expr);
+      parse_ctx->expr_depth--;
     }
     if (M (')')) return r;
   } else if (MP (T_GENERIC, pos)) {
@@ -5766,6 +5798,10 @@ static int char_type_p (const struct type *type) {
               || type->u.basic_type == TP_UCHAR));
 }
 
+static int bool_type_p (const struct type *type) {
+  return (type->mode == TM_BASIC && type->u.basic_type == TP_BOOL);
+}
+
 static int standard_integer_type_p (const struct type *type) {
   return (type->mode == TM_BASIC && type->u.basic_type >= TP_BOOL
           && type->u.basic_type <= TP_ULLONG);
@@ -6449,6 +6485,15 @@ static void cast_value (struct expr *to_e, struct expr *from_e, struct type *to)
     temp2.mode = TM_BASIC;
     temp2.u.basic_type = get_enum_basic_type (from);
     from = &temp2;
+  }
+  if (bool_type_p (to)) {
+    /* C 6.3.1.2: conversion to _Bool yields 0 for zero and 1 otherwise. A plain truncation (e.g.
+       (uint8_t) 256 == 0, (uint8_t) 2.5 == 2) is wrong for integers and floats alike. */
+    to_e->c.u_val = (from->mode == TM_PTR           ? from_e->c.u_val != 0
+                     : floating_type_p (from)       ? from_e->c.d_val != 0.0
+                     : signed_integer_type_p (from) ? from_e->c.i_val != 0
+                                                    : from_e->c.u_val != 0);
+    return;
   }
   if (to->mode == from->mode && (from->mode == TM_PTR || from->mode == TM_ENUM)) {
     to_e->c = from_e->c;
@@ -7781,8 +7826,11 @@ static void check_initializer (c2m_ctx_t c2m_ctx, decl_t member_decl MIR_UNUSED,
   int addr_p = FALSE; /* to remove an uninitialized warning */
 
   literal = get_compound_literal (initializer, &addr_p);
-  if (literal != NULL && !addr_p && initializer->code != N_STR && initializer->code != N_STR16
-      && initializer->code != N_STR32) {
+  if (literal != NULL && !addr_p && type->mode != TM_PTR && initializer->code != N_STR
+      && initializer->code != N_STR16 && initializer->code != N_STR32) {
+    /* Unwrap only for non-pointer targets.  For a pointer target the literal itself must be
+       initialized (its address), not its elements: unwrapping made `int *p = (int[]){42}` store 42
+       and `int *p = (int[]){7, 8}` a spurious excess-elements error. */
     cexpr = initializer->attr;
     check_assignment_types (c2m_ctx, type, NULL, cexpr, initializer);
     initializer = NL_EL (literal->u.ops, 1);
@@ -7801,7 +7849,12 @@ check_one_value:
       check_assignment_types (c2m_ctx, type, NULL, cexpr, initializer);
     } else {
       setup_const_addr_p (c2m_ctx, initializer);
-      if ((cexpr = initializer->attr)->const_addr_p || (literal != NULL && addr_p))
+      /* A bare array compound literal is a constant address when used as a pointer initializer (its
+         storage has static storage duration), even though check_const_addr_p has no literal case.
+       */
+      if ((cexpr = initializer->attr)->const_addr_p || (literal != NULL && addr_p)
+          || (literal != NULL && type->mode == TM_PTR && cexpr->type->mode == TM_PTR
+              && cexpr->type->arr_type != NULL))
         check_assignment_types (c2m_ctx, type, NULL, cexpr, initializer);
       else
         error (c2m_ctx, POS (initializer),
@@ -10863,6 +10916,72 @@ static op_t cast (c2m_ctx_t c2m_ctx, op_t op, MIR_type_t t, int new_op_p) {
   return res;
 }
 
+/* Like cast(), but when the C destination type is _Bool, normalize the value to 0/1 (C 6.3.1.2)
+   instead of truncating it to 8 bits.  The result is an I64 temp holding 0 or 1, as with cast() to
+   MIR_T_U8. Float sources are tested directly (FNE/DNE/LDNE), not via F2I, so that e.g. 0.5 and NaN
+   correctly become 1. */
+static op_t cast_typed (c2m_ctx_t c2m_ctx, op_t op, struct type *type, int new_op_p) {
+  MIR_context_t ctx = c2m_ctx->ctx;
+  op_t res;
+
+  if (!bool_type_p (type)) return cast (c2m_ctx, op, get_mir_type (c2m_ctx, type), new_op_p);
+  res = get_new_temp (c2m_ctx, MIR_T_I64);
+  /* Materialize the source in a register of the right kind first:
+     NE/FNE families do not take memory, ref or constant operands. */
+  switch (op.mir_op.mode) {
+  case MIR_OP_FLOAT:
+    op = cast (c2m_ctx, op, MIR_T_F, TRUE);
+    emit3 (c2m_ctx, MIR_FNE, res.mir_op, op.mir_op, MIR_new_float_op (ctx, 0.0));
+    break;
+  case MIR_OP_DOUBLE:
+    op = cast (c2m_ctx, op, MIR_T_D, TRUE);
+    emit3 (c2m_ctx, MIR_DNE, res.mir_op, op.mir_op, MIR_new_double_op (ctx, 0.0));
+    break;
+  case MIR_OP_LDOUBLE:
+    op = cast (c2m_ctx, op, MIR_T_LD, TRUE);
+    emit3 (c2m_ctx, MIR_LDNE, res.mir_op, op.mir_op, MIR_new_ldouble_op (ctx, 0.0));
+    break;
+  case MIR_OP_REG: {
+    MIR_type_t op_type = reg_type (c2m_ctx, op.mir_op.u.reg);
+
+    if (op_type == MIR_T_F) {
+      emit3 (c2m_ctx, MIR_FNE, res.mir_op, op.mir_op, MIR_new_float_op (ctx, 0.0));
+    } else if (op_type == MIR_T_D) {
+      emit3 (c2m_ctx, MIR_DNE, res.mir_op, op.mir_op, MIR_new_double_op (ctx, 0.0));
+    } else if (op_type == MIR_T_LD) {
+      emit3 (c2m_ctx, MIR_LDNE, res.mir_op, op.mir_op, MIR_new_ldouble_op (ctx, 0.0));
+    } else {
+      op = cast (c2m_ctx, op, MIR_T_I64, TRUE);
+      emit3 (c2m_ctx, MIR_NE, res.mir_op, op.mir_op, MIR_new_int_op (ctx, 0));
+    }
+    break;
+  }
+  case MIR_OP_MEM: {
+    MIR_type_t op_type = op.mir_op.u.mem.type;
+
+    if (op_type == MIR_T_F) {
+      op = cast (c2m_ctx, op, MIR_T_F, TRUE);
+      emit3 (c2m_ctx, MIR_FNE, res.mir_op, op.mir_op, MIR_new_float_op (ctx, 0.0));
+    } else if (op_type == MIR_T_D) {
+      op = cast (c2m_ctx, op, MIR_T_D, TRUE);
+      emit3 (c2m_ctx, MIR_DNE, res.mir_op, op.mir_op, MIR_new_double_op (ctx, 0.0));
+    } else if (op_type == MIR_T_LD) {
+      op = cast (c2m_ctx, op, MIR_T_LD, TRUE);
+      emit3 (c2m_ctx, MIR_LDNE, res.mir_op, op.mir_op, MIR_new_ldouble_op (ctx, 0.0));
+    } else {
+      op = cast (c2m_ctx, op, MIR_T_I64, TRUE);
+      emit3 (c2m_ctx, MIR_NE, res.mir_op, op.mir_op, MIR_new_int_op (ctx, 0));
+    }
+    break;
+  }
+  default: /* int/uint/pointer literals and refs: widen, then compare */
+    op = cast (c2m_ctx, op, MIR_T_I64, TRUE);
+    emit3 (c2m_ctx, MIR_NE, res.mir_op, op.mir_op, MIR_new_int_op (ctx, 0));
+    break;
+  }
+  return res;
+}
+
 static op_t promote (c2m_ctx_t c2m_ctx, op_t op, MIR_type_t t, int new_op_p) {
   assert (t == MIR_T_I64 || t == MIR_T_U64 || t == MIR_T_I32 || t == MIR_T_U32 || t == MIR_T_F
           || t == MIR_T_D || t == MIR_T_LD);
@@ -11621,8 +11740,8 @@ static void collect_init_els (c2m_ctx_t c2m_ctx, decl_t member_decl, struct type
   init_object_t init_object;
 
   literal = get_compound_literal (initializer, &addr_p);
-  if (literal != NULL && !addr_p && initializer->code != N_STR && initializer->code != N_STR16
-      && initializer->code != N_STR32)
+  if (literal != NULL && !addr_p && type->mode != TM_PTR && initializer->code != N_STR
+      && initializer->code != N_STR16 && initializer->code != N_STR32)
     initializer = NL_EL (literal->u.ops, 1);
 check_one_value:
   if (initializer->code != N_LIST
@@ -11632,7 +11751,9 @@ check_one_value:
     /* static or thread local object initialization should be const expr or addr: */
     assert (initializer->code == N_STR || initializer->code == N_STR16
             || initializer->code == N_STR32 || !const_only_p || cexpr->const_p
-            || cexpr->const_addr_p || (literal != NULL && addr_p));
+            || cexpr->const_addr_p || (literal != NULL && addr_p)
+            || (literal != NULL && type->mode == TM_PTR && cexpr->type->mode == TM_PTR
+                && cexpr->type->arr_type != NULL));
     init_el.c2m_ctx = c2m_ctx;
     init_el.num = VARR_LENGTH (init_el_t, init_els);
     init_el.offset = get_object_path_offset (c2m_ctx);
@@ -12029,7 +12150,7 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
     init_el = VARR_GET (init_el_t, init_els, init_start);
     val = val_gen (c2m_ctx, init_el.init);
     t = get_op_type (c2m_ctx, var);
-    val = cast (c2m_ctx, val, get_mir_type (c2m_ctx, init_el.el_type), FALSE);
+    val = cast_typed (c2m_ctx, val, init_el.el_type, FALSE);
     emit_scalar_assign (c2m_ctx, var, &val, t, FALSE);
   } else if (local_p) { /* local variable initialization: */
     assert (var.mir_op.mode == MIR_OP_MEM && var.mir_op.u.mem.index == 0); /*???*/
@@ -12066,7 +12187,7 @@ static void gen_initializer (c2m_ctx_t c2m_ctx, size_t init_start, op_t var,
                                                     ? init_el.container_type
                                                     : init_el.el_type),
                                   0);
-        val = cast (c2m_ctx, val, get_mir_type (c2m_ctx, init_el.el_type), FALSE);
+        val = cast_typed (c2m_ctx, val, init_el.el_type, FALSE);
         emit_scalar_assign (c2m_ctx, new_op (init_el.member_decl, mem), &val, t, FALSE);
         rel_offset = init_el.offset + _MIR_type_size (ctx, t);
       }
@@ -12604,7 +12725,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
   assign: /* t/val is promoted type/new value of assign expression */
     if (scalar_type_p (((struct expr *) r->attr)->type)) {
       assert (t != MIR_T_UNDEF);
-      val = cast (c2m_ctx, val, get_mir_type (c2m_ctx, ((struct expr *) r->attr)->type), FALSE);
+      val = cast_typed (c2m_ctx, val, ((struct expr *) r->attr)->type, FALSE);
       emit_scalar_assign (c2m_ctx, var, &val, t, FALSE);
       if ((val_p || true_label != NULL) && r->code != N_POST_INC && r->code != N_POST_DEC)
         emit2_noopt (c2m_ctx, tp_mov (t), res.mir_op, val.mir_op);
@@ -12787,20 +12908,21 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     decl = def_node->attr;
     op1 = gen (c2m_ctx, NL_HEAD (r->u.ops), NULL, NULL, r->code == N_DEREF_FIELD, NULL, NULL);
     t = get_mir_type (c2m_ctx, decl->decl_spec.type);
-    /* A member reached through an ANONYMOUS union shares storage with that
-       union's other members, so the access carries the UNION's alias class
-       (get_type_alias registers the member-class conflicts), exactly as a
-       named-union access does.  With the member type's own class instead,
-       `struct { union { long long ival; double fval; }; } v; v.fval = 1.5;
-       return v.ival;` read the stale ival at -O2 (GVN saw two non-conflicting
-       classes) -- issue #473. */
+    /* A member reached through an ANONYMOUS union shares storage with that union's other members,
+       so the access carries the UNION's alias class (get_type_alias registers the member-class
+       conflicts), exactly as a named-union access does.  With the member type's own class instead,
+       `struct { union { long long ival; double fval; }; } v; v.fval = 1.5; return v.ival;` read
+       the stale ival at -O2 (GVN saw two non-conflicting classes) -- issue #473. */
     struct type *anon_union_type = enclosing_anon_union_type (decl);
     if (r->code == N_FIELD) {
       assert (op1.mir_op.mode == MIR_OP_MEM);
+      /* Use the declared member type, not e->type: the checker demotes narrow bitfields to TP_INT,
+         so e->type would give a different alias class ('i') than the 'L' used for stores of the
+         same storage unit -- GVN/DSE then treat load and store as disjoint and delete the store. */
       alias = (op1.mir_op.u.mem.alias != 0 && MIR_alias_name (ctx, op1.mir_op.u.mem.alias)[0] == 'U'
                  ? op1.mir_op.u.mem.alias
                : anon_union_type != NULL ? get_type_alias (c2m_ctx, anon_union_type)
-                                         : get_type_alias (c2m_ctx, e->type));
+                                         : get_type_alias (c2m_ctx, decl->decl_spec.type));
       op1.mir_op
         = MIR_new_alias_mem_op (ctx, t, op1.mir_op.u.mem.disp + decl->offset, op1.mir_op.u.mem.base,
                                 op1.mir_op.u.mem.index, op1.mir_op.u.mem.scale, alias,
@@ -12814,8 +12936,9 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
         = MIR_new_alias_mem_op (ctx, t, decl->offset, op1.mir_op.u.reg, 0, 1,
                                 get_type_alias (c2m_ctx, left->type->u.ptr_type->mode == TM_UNION
                                                            ? left->type->u.ptr_type
-                                                         : anon_union_type != NULL ? anon_union_type
-                                                                                   : e->type),
+                                                         : anon_union_type != NULL
+                                                           ? anon_union_type
+                                                           : decl->decl_spec.type),
                                 decl->decl_spec.type->antialias);
     }
     res = new_op (decl, op1.mir_op);
@@ -12839,7 +12962,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     if (!void_p) {
       if (t != MIR_T_UNDEF) {
         res = get_new_temp (c2m_ctx, t);
-        op1 = cast (c2m_ctx, op1, t, FALSE);
+        op1 = cast_typed (c2m_ctx, op1, cond_res_type, FALSE);
         emit2 (c2m_ctx, tp_mov (t), res.mir_op, op1.mir_op);
       } else if (desirable_dest == NULL) {
         res = get_new_temp (c2m_ctx, MIR_T_I64);
@@ -12855,7 +12978,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     op1 = gen (c2m_ctx, false_expr, NULL, NULL, !void_p && t != MIR_T_UNDEF, NULL, NULL);
     if (!void_p) {
       if (t != MIR_T_UNDEF) {
-        op1 = cast (c2m_ctx, op1, t, FALSE);
+        op1 = cast_typed (c2m_ctx, op1, cond_res_type, FALSE);
         emit2 (c2m_ctx, tp_mov (t), res.mir_op, op1.mir_op);
       } else if (desirable_dest == NULL) {
         addr = mem_to_address (c2m_ctx, op1, FALSE);
@@ -12881,7 +13004,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
       res.mir_op.mode = MIR_OP_UNDEF;
     } else {
       t = get_mir_type (c2m_ctx, type);
-      res = cast (c2m_ctx, op1, t, TRUE);
+      res = cast_typed (c2m_ctx, op1, type, TRUE);
     }
     break;
   case N_COMPOUND_LITERAL: {
@@ -13160,6 +13283,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
           assert (param->code == N_SPEC_DECL || param->code == N_TYPE);
           decl_spec = get_param_decl_spec (param);
           arg_type = decl_spec->type;
+          if (bool_type_p (arg_type)) op2 = cast_typed (c2m_ctx, op2, arg_type, FALSE);
           t = get_mir_type (c2m_ctx, arg_type);
           t = promote_mir_int_type (t);
           op2 = promote (c2m_ctx, op2, t, FALSE);
@@ -13399,12 +13523,17 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
                                                   MIR_reg (ctx, FP_NAME, curr_func->u.func), 0, 1));
           block_move (c2m_ctx, var, val, type_size (c2m_ctx, param_type));
         } else {
+          op_t src
+            = new_op (NULL,
+                      MIR_new_reg_op (ctx, get_reg_var (c2m_ctx, MIR_T_UNDEF, name, NULL).reg));
+
+          if (bool_type_p (param_type)) src = cast_typed (c2m_ctx, src, param_type, FALSE);
           param_mir_type = get_mir_type (c2m_ctx, param_type);
           emit2 (c2m_ctx, tp_mov (param_mir_type),
                  MIR_new_alias_mem_op (ctx, param_mir_type, param_decl->offset,
                                        MIR_reg (ctx, FP_NAME, curr_func->u.func), 0, 1,
                                        get_type_alias (c2m_ctx, param_type), 0),
-                 MIR_new_reg_op (ctx, get_reg_var (c2m_ctx, MIR_T_UNDEF, name, NULL).reg));
+                 src.mir_op);
         }
       }
     }
@@ -13745,6 +13874,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     val = gen (c2m_ctx, NL_EL (r->u.ops, 1), NULL, NULL, !ret_by_addr_p && scalar_p,
                !ret_by_addr_p || scalar_p ? NULL : &var, NULL);
     if (!ret_by_addr_p && scalar_p) {
+      if (bool_type_p (ret_type)) val = cast_typed (c2m_ctx, val, ret_type, FALSE);
       t = get_mir_type (c2m_ctx, ret_type);
       t = promote_mir_int_type (t);
       val = promote (c2m_ctx, val, t, FALSE);
