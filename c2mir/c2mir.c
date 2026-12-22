@@ -3531,6 +3531,35 @@ static int eval_binop_operands (c2m_ctx_t c2m_ctx, node_t tree, struct val *v1, 
   return v1->uns_p;
 }
 
+/* Determine the type of an unselected #if conditional operand without evaluating it. Preprocessing
+   integers have only two arithmetic types: intmax_t and uintmax_t. */
+static int pp_unsigned_p (node_t tree) {
+  switch (tree->code) {
+  case N_CH: return !char_is_signed_p () || MIR_CHAR_MAX > MIR_INT_MAX;
+  case N_CH16:
+  case N_CH32:
+  case N_U:
+  case N_UL:
+  case N_ULL: return TRUE;
+  case N_LSH:
+  case N_RSH:
+  case N_BITWISE_NOT: return pp_unsigned_p (NL_HEAD (tree->u.ops));
+  case N_COND:
+    return pp_unsigned_p (NL_EL (tree->u.ops, 1)) || pp_unsigned_p (NL_EL (tree->u.ops, 2));
+  case N_ADD:
+  case N_SUB:
+  case N_MUL:
+  case N_DIV:
+  case N_MOD:
+  case N_AND:
+  case N_OR:
+  case N_XOR:
+    return pp_unsigned_p (NL_HEAD (tree->u.ops))
+           || (NL_EL (tree->u.ops, 1) != NULL && pp_unsigned_p (NL_EL (tree->u.ops, 1)));
+  default: return FALSE; /* Signed constants, comparisons and logical operators. */
+  }
+}
+
 static struct val eval (c2m_ctx_t c2m_ctx, node_t tree) {
   int cond;
   struct val res, v1, v2;
@@ -3591,13 +3620,24 @@ static struct val eval (c2m_ctx_t c2m_ctx, node_t tree) {
     res.u.u_val = tree->u.ull;
     break;
   case N_BITWISE_NOT: UNOP (~); break;
-  case N_NOT: UNOP (!); break;
-  case N_EQ: BINOP (==); break;
-  case N_NE: BINOP (!=); break;
-  case N_LT: BINOP (<); break;
-  case N_LE: BINOP (<=); break;
-  case N_GT: BINOP (>); break;
-  case N_GE: BINOP (>=); break;
+  case N_NOT:
+    v1 = eval (c2m_ctx, NL_HEAD (tree->u.ops));
+    res.uns_p = FALSE;
+    res.u.i_val = v1.uns_p ? !v1.u.u_val : !v1.u.i_val;
+    break;
+#define CMP(op)                                                                               \
+  do {                                                                                        \
+    res.uns_p = FALSE;                                                                        \
+    res.u.i_val = (eval_binop_operands (c2m_ctx, tree, &v1, &v2) ? v1.u.u_val op v2.u.u_val   \
+                                                                 : v1.u.i_val op v2.u.i_val); \
+  } while (0)
+  case N_EQ: CMP (==); break;
+  case N_NE: CMP (!=); break;
+  case N_LT: CMP (<); break;
+  case N_LE: CMP (<=); break;
+  case N_GT: CMP (>); break;
+  case N_GE: CMP (>=); break;
+#undef CMP
   case N_ADD:
     if (NL_EL (tree->u.ops, 1) == NULL) {
       UNOP (+);
@@ -3615,8 +3655,19 @@ static struct val eval (c2m_ctx_t c2m_ctx, node_t tree) {
   case N_AND: BINOP (&); break;
   case N_OR: BINOP (|); break;
   case N_XOR: BINOP (^); break;
-  case N_LSH: BINOP (<<); break;
-  case N_RSH: BINOP (>>); break;
+  case N_LSH:
+  case N_RSH: {
+    uintmax_t count;
+
+    res = eval (c2m_ctx, NL_HEAD (tree->u.ops));
+    v2 = eval (c2m_ctx, NL_EL (tree->u.ops, 1));
+    count = v2.uns_p ? v2.u.u_val : (uintmax_t) v2.u.i_val;
+    if (res.uns_p)
+      res.u.u_val = tree->code == N_LSH ? res.u.u_val << count : res.u.u_val >> count;
+    else
+      res.u.i_val = tree->code == N_LSH ? res.u.i_val << count : res.u.i_val >> count;
+    break;
+  }
   case N_MUL: BINOP (*); break;
   case N_DIV:
   case N_MOD: {
@@ -3652,6 +3703,10 @@ static struct val eval (c2m_ctx_t c2m_ctx, node_t tree) {
     v1 = eval (c2m_ctx, NL_HEAD (tree->u.ops));
     cond = v1.uns_p ? v1.u.u_val != 0 : v1.u.i_val != 0;
     res = eval (c2m_ctx, NL_EL (tree->u.ops, cond ? 1 : 2));
+    if (!res.uns_p && pp_unsigned_p (NL_EL (tree->u.ops, cond ? 2 : 1))) {
+      res.uns_p = TRUE;
+      res.u.u_val = res.u.i_val;
+    }
     break;
   default:
     res.uns_p = FALSE;
@@ -10904,7 +10959,35 @@ static op_t cast (c2m_ctx_t c2m_ctx, op_t op, MIR_type_t t, int new_op_p) {
   res = get_new_temp (c2m_ctx, t == MIR_T_I8 || t == MIR_T_U8 || t == MIR_T_I16 || t == MIR_T_U16
                                  ? MIR_T_I64
                                  : t);
-  if (insn_code == MIR_INSN_BOUND && insn_code2 == MIR_INSN_BOUND) {
+  if (t == MIR_T_U64 && (insn_code == MIR_F2I || insn_code == MIR_D2I || insn_code == MIR_LD2I)) {
+    /* MIR floating conversions produce signed integers.  For the upper half of the unsigned range,
+     * subtract 2^63 exactly before truncation and restore bit 63. */
+    MIR_context_t ctx = c2m_ctx->ctx;
+    MIR_label_t low = MIR_new_label (ctx), done = MIR_new_label (ctx);
+    int f_p = insn_code == MIR_F2I, d_p = insn_code == MIR_D2I;
+    MIR_op_t limit = (f_p   ? MIR_new_float_op (ctx, 0x1p63f)
+                      : d_p ? MIR_new_double_op (ctx, 0x1p63)
+                            : MIR_new_ldouble_op (ctx, 0x1p63L));
+
+    op_type = f_p ? MIR_T_F : d_p ? MIR_T_D : MIR_T_LD;
+    interm = get_new_temp (c2m_ctx, op_type);
+    if (op.mir_op.mode != MIR_OP_REG) { /* Read a memory operand only once. */
+      emit2 (c2m_ctx, tp_mov (op_type), interm.mir_op, op.mir_op);
+      op = interm;
+    }
+    emit3 (c2m_ctx,
+           f_p   ? MIR_FBLT
+           : d_p ? MIR_DBLT
+                 : MIR_LDBLT,
+           MIR_new_label_op (ctx, low), op.mir_op, limit);
+    emit3 (c2m_ctx, f_p ? MIR_FSUB : d_p ? MIR_DSUB : MIR_LDSUB, interm.mir_op, op.mir_op, limit);
+    emit2 (c2m_ctx, insn_code, res.mir_op, interm.mir_op);
+    emit3 (c2m_ctx, MIR_OR, res.mir_op, res.mir_op, MIR_new_uint_op (ctx, UINT64_C (1) << 63));
+    emit1 (c2m_ctx, MIR_JMP, MIR_new_label_op (ctx, done));
+    emit_label_insn_opt (c2m_ctx, low);
+    emit2 (c2m_ctx, insn_code, res.mir_op, op.mir_op);
+    emit_label_insn_opt (c2m_ctx, done);
+  } else if (insn_code == MIR_INSN_BOUND && insn_code2 == MIR_INSN_BOUND) {
     emit2 (c2m_ctx, tp_mov (t), res.mir_op, op.mir_op);
   } else if (insn_code == MIR_INSN_BOUND) {
     emit2 (c2m_ctx, insn_code2, res.mir_op, op.mir_op);

@@ -4871,7 +4871,7 @@ static size_t write_str_tag (MIR_context_t ctx, writer_func_t writer, MIR_str_t 
   }
   if (!string_find (&output_strings, &output_string_tab, str, &string))
     MIR_get_error_func (ctx) (MIR_binary_io_error, "string not found in output tab");
-  mir_assert (ok_p && string.num >= 1);
+  mir_assert (string.num >= 1);
   nb = uint_length (string.num - 1);
   mir_assert (nb <= 4);
   if (nb == 0) nb = 1;
