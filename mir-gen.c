@@ -336,6 +336,12 @@ DEF_VARR (MIR_code_reloc_t);
 #error "undefined or unsupported generation target"
 #endif
 
+/* Number of hard registers occupied by an operand.  A long double occupies two
+   consecutive integer hard regs on RISCV (and one register on other targets). */
+#ifndef TARGET_OPERAND_HARD_REGS_NUM
+#define TARGET_OPERAND_HARD_REGS_NUM(var, mode) 1
+#endif
+
 typedef struct bb_stub *bb_stub_t;
 DEF_DLIST_LINK (bb_version_t);
 
@@ -1238,6 +1244,8 @@ static int imm_move_p (MIR_insn_t insn) {
               || insn->ops[1].mode == MIR_OP_LDOUBLE || insn->ops[1].mode == MIR_OP_REF));
 }
 
+static MIR_type_t mode2type (MIR_op_mode_t mode);
+
 typedef struct {
   MIR_insn_t insn;
   size_t nops, op_num, op_part_num;
@@ -1253,14 +1261,16 @@ static inline void insn_var_iterator_init (insn_var_iterator_t *iter, MIR_insn_t
 static inline int input_insn_var_iterator_next (gen_ctx_t gen_ctx, insn_var_iterator_t *iter,
                                                 MIR_reg_t *var, int *op_num) {
   MIR_op_t *op_ref;
+  MIR_op_mode_t mode;
   int out_p;
 
   while (iter->op_num < iter->nops) {
     *op_num = (int) iter->op_num;
-    MIR_insn_op_mode (gen_ctx->ctx, iter->insn, iter->op_num, &out_p);
+    mode = MIR_insn_op_mode (gen_ctx->ctx, iter->insn, iter->op_num, &out_p);
     op_ref = &iter->insn->ops[iter->op_num];
     if (out_p && op_ref->mode != MIR_OP_VAR_MEM) {
       iter->op_num++;
+      iter->op_part_num = 0;
       continue;
     }
     while (iter->op_part_num < 2) {
@@ -1270,10 +1280,11 @@ static inline int input_insn_var_iterator_next (gen_ctx_t gen_ctx, insn_var_iter
           iter->op_part_num++;
           continue;
         }
-      } else if (iter->op_part_num > 0) {
-        break;
       } else if (op_ref->mode == MIR_OP_VAR) {
-        *var = op_ref->u.var;
+        int nregs = TARGET_OPERAND_HARD_REGS_NUM (op_ref->u.var, mode);
+
+        if (iter->op_part_num >= nregs) break;
+        *var = target_nth_loc (op_ref->u.var, mode2type (mode), iter->op_part_num);
       } else
         break;
       iter->op_part_num++;
@@ -1288,19 +1299,33 @@ static inline int input_insn_var_iterator_next (gen_ctx_t gen_ctx, insn_var_iter
 static inline int output_insn_var_iterator_next (gen_ctx_t gen_ctx, insn_var_iterator_t *iter,
                                                  MIR_reg_t *var, int *op_num) {
   MIR_op_t *op_ref;
+  MIR_op_mode_t mode;
   int out_p;
 
   while (iter->op_num < iter->nops) {
+    int nregs;
+
     *op_num = (int) iter->op_num;
-    MIR_insn_op_mode (gen_ctx->ctx, iter->insn, iter->op_num, &out_p);
+    mode = MIR_insn_op_mode (gen_ctx->ctx, iter->insn, iter->op_num, &out_p);
     op_ref = &iter->insn->ops[iter->op_num];
     if (!out_p || op_ref->mode == MIR_OP_VAR_MEM) {
       iter->op_num++;
+      iter->op_part_num = 0;
       continue;
     }
     gen_assert (op_ref->mode == MIR_OP_VAR);
-    *var = op_ref->u.var;
-    iter->op_num++;
+    nregs = TARGET_OPERAND_HARD_REGS_NUM (op_ref->u.var, mode);
+    if (iter->op_part_num >= nregs) {
+      iter->op_part_num = 0;
+      iter->op_num++;
+      continue;
+    }
+    *var = target_nth_loc (op_ref->u.var, mode2type (mode), iter->op_part_num);
+    iter->op_part_num++;
+    if (iter->op_part_num >= nregs) {
+      iter->op_part_num = 0;
+      iter->op_num++;
+    }
     return TRUE;
   }
   return FALSE;
@@ -8147,8 +8172,12 @@ static int rewrite_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, MIR_reg_t base_reg,
       switch (op->mode) {
       case MIR_OP_VAR:
         if (op->u.var <= MAX_HARD_REG) {
-          bitmap_set_bit_p (func_used_hard_regs, op->u.var);
-          if (data != NULL) update_live (op->u.var, out_p, data->live);
+          for (int k = 0; k < TARGET_OPERAND_HARD_REGS_NUM (op->u.var, data_mode); k++) {
+            MIR_reg_t hreg = target_nth_loc (op->u.var, mode2type (data_mode), k);
+
+            bitmap_set_bit_p (func_used_hard_regs, hreg);
+            if (data != NULL) update_live (hreg, out_p, data->live);
+          }
         } else {
           if (!out_p && VARR_GET (MIR_reg_t, reg_renumber, op->u.var) > MAX_HARD_REG
               && mode2type (data_mode) == MIR_T_I64)

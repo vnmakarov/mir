@@ -39,6 +39,10 @@ static void fancy_abort (int code) {
 
 #include "mir-riscv64.h"
 
+/* A long double is passed and returned in two consecutive integer hard regs. */
+#define TARGET_OPERAND_HARD_REGS_NUM(var, mode) \
+  ((var) <= MAX_HARD_REG && (mode) == MIR_OP_LDOUBLE ? 2 : 1)
+
 #define REP_SEP ,
 static const MIR_reg_t hard_reg_alloc_order[] = {
   REP8 (HREG_EL, R8, R9, R10, R11, R12, R13, R14, R15),
