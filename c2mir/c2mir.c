@@ -10697,13 +10697,11 @@ static MIR_alias_t get_type_alias (c2m_ctx_t c2m_ctx, struct type *type) {
   return MIR_alias (ctx, VARR_ADDR (char, temp_string));
 }
 
-/* Return the alias class of the union whose storage NODE designates (through
-   structs and arrays nested in the union), or 0 if NODE is not in a union.
-   Array elements of a union member need the union's alias class too: after
-   array-to-pointer conversion an element access would otherwise use only the
-   element type's class, so GVN/DSE would miss its conflict with another union
-   member (e.g. serializing a long double through a union of uint64_t[2] and
-   long double). */
+/* Return the alias class of the union whose storage NODE designates (through structs and arrays
+   nested in the union), or 0 if NODE is not in a union. Array elements of a union member need the
+   union's alias class too: after array-to-pointer conversion an element access would otherwise use
+   only the element type's class, so GVN/DSE would miss its conflict with another union member (e.g.
+   serializing a long double through a union of uint64_t[2] and long double). */
 static MIR_alias_t union_member_alias (c2m_ctx_t c2m_ctx, node_t node) {
   node_t base;
   struct type *base_type, *union_type;
@@ -12924,8 +12922,8 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
       if (union_alias != 0) alias = union_alias;
     }
     if (res.mir_op.mode == MIR_OP_REG)
-      res.mir_op = MIR_new_alias_mem_op (ctx, t, 0, res.mir_op.u.reg, 0, 1, alias,
-                                         arr_type->antialias);
+      res.mir_op
+        = MIR_new_alias_mem_op (ctx, t, 0, res.mir_op.u.reg, 0, 1, alias, arr_type->antialias);
     if (res.mir_op.u.mem.base == 0 && size == 1) {
       res.mir_op.u.mem.base = op2.mir_op.u.reg;
     } else if (res.mir_op.u.mem.index == 0 && size <= MIR_MAX_SCALE) {
