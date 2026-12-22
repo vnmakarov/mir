@@ -2851,8 +2851,8 @@ static void finish_ssa (gen_ctx_t gen_ctx) {
 /* Add all copies which are uses of bb_insn to temp_bb_insns2.  Return TRUE if all bb_insn uses
    (skipping moves) are memory address.  Collect insns which bb_insn uses are memory in
    bb_mem_insns. */
-static int collect_addr_uses (gen_ctx_t gen_ctx, bb_insn_t bb_insn,
-                              VARR (bb_insn_t) * bb_mem_insns, size_t var_size) {
+static int collect_addr_uses (gen_ctx_t gen_ctx, bb_insn_t bb_insn, VARR (bb_insn_t) * bb_mem_insns,
+                              size_t var_size) {
   int res = TRUE;
 
   gen_assert (MIR_addr_code_p (bb_insn->insn->code) || move_p (bb_insn->insn));
@@ -2887,11 +2887,11 @@ static int addr_eliminable_p (gen_ctx_t gen_ctx, bb_insn_t bb_insn,
   size_t var_size
     = (insn->code == MIR_ADDR8    ? 1
        : insn->code == MIR_ADDR16 ? 2
-       : insn->code == MIR_ADDR32 ? 4
-                                  : _MIR_type_size (gen_ctx->ctx,
-                                                    MIR_reg_type (gen_ctx->ctx,
-                                                                  insn->ops[1].u.var - MAX_HARD_REG,
-                                                                  curr_func_item->u.func)));
+       : insn->code == MIR_ADDR32
+         ? 4
+         : _MIR_type_size (gen_ctx->ctx,
+                           MIR_reg_type (gen_ctx->ctx, insn->ops[1].u.var - MAX_HARD_REG,
+                                         curr_func_item->u.func)));
 
   bitmap_clear (temp_bitmap2);
   VARR_TRUNC (bb_insn_t, temp_bb_insns2, 0);
@@ -5661,8 +5661,7 @@ static int get_int_const (gen_ctx_t gen_ctx, MIR_op_t *op_ref, int64_t *c) {
 static int cycle_phi_p (bb_insn_t bb_insn) {
   edge_t e;
   if (bb_insn->insn->code != MIR_PHI) return FALSE;
-  for (e = DLIST_HEAD (in_edge_t, bb_insn->bb->in_edges); e != NULL;
-       e = DLIST_NEXT (in_edge_t, e))
+  for (e = DLIST_HEAD (in_edge_t, bb_insn->bb->in_edges); e != NULL; e = DLIST_NEXT (in_edge_t, e))
     if (e->back_edge_p) return TRUE;
   return FALSE;
 }
@@ -5932,8 +5931,7 @@ static void ssa_combine (gen_ctx_t gen_ctx) {  // tied reg, alias ???
         if (!update_addr_p (gen_ctx, bb, &insn->ops[i], &temp_op, &addr_info)) continue;
         saved_op = insn->ops[i];
         insn->ops[i].u.var_mem.disp = addr_info.disp;
-        insn->ops[i].u.var_mem.base
-          = addr_info.base != NULL ? addr_info.base->u.var : MIR_NON_VAR;
+        insn->ops[i].u.var_mem.base = addr_info.base != NULL ? addr_info.base->u.var : MIR_NON_VAR;
         insn->ops[i].u.var_mem.index
           = addr_info.index != NULL ? addr_info.index->u.var : MIR_NON_VAR;
         insn->ops[i].u.var_mem.scale = addr_info.scale;
@@ -7897,25 +7895,39 @@ static MIR_reg_t add_ld_st (gen_ctx_t gen_ctx, MIR_op_t *mem_op, MIR_reg_t loc, 
   return hard_reg;
 }
 
-static MIR_reg_t get_reload_hreg (gen_ctx_t gen_ctx, MIR_reg_t var, MIR_reg_t type, int out_p) {
+static MIR_reg_t get_reload_hreg (gen_ctx_t gen_ctx, MIR_reg_t var, MIR_reg_t type, int out_p,
+                                  MIR_insn_t insn) {
   MIR_reg_t hr;
   insn_reload_t *reloads = out_p ? out_reloads : in_reloads;
-  int rld_num = 0, *reloads_num = out_p ? &out_reloads_num : &in_reloads_num;
+  int *reloads_num = out_p ? &out_reloads_num : &in_reloads_num;
+  int used_temp1 = 0, used_temp2 = 0;
 
   for (int i = 0; i < *reloads_num; i++) {
     if (var != MIR_NON_VAR && reloads[i].var == var) return reloads[i].hreg;
-    if (rld_num == 0 && reloads[i].hreg == get_temp_hard_reg (type, TRUE))
-      rld_num = 1;
+    if (reloads[i].hreg == get_temp_hard_reg (type, TRUE))
+      used_temp1 = 1;
     else if (reloads[i].hreg == get_temp_hard_reg (type, FALSE))
-      rld_num = 2;
+      used_temp2 = 1;
   }
-  gen_assert (rld_num <= 1);
-  hr = get_temp_hard_reg (type, rld_num == 0);
-  rld_num = (*reloads_num)++;
-  gen_assert (rld_num < MAX_INSN_RELOADS);
-  reloads[rld_num].var = var;
-  reloads[rld_num].type = type;
-  reloads[rld_num].hreg = hr;
+  /* Pick a temp hard reg for this reload.  Prefer one not already taken by another reload of this
+     insn and not clobbered early by the insn itself: some targets (e.g. s390x) use r0/r1 as scratch
+     for div/mod to build the 128-bit dividend, so a reload feeding such an insn must not land in
+     them or its result would be destroyed before the insn reads it.  */
+  MIR_reg_t ec_hr1 = MIR_NON_VAR, ec_hr2 = MIR_NON_VAR;
+  if (insn != NULL) target_get_early_clobbered_hard_regs (insn, &ec_hr1, &ec_hr2);
+  hr = MIR_NON_VAR;
+  for (int t = 0; t < 2 && hr == MIR_NON_VAR; t++) {
+    MIR_reg_t cand = get_temp_hard_reg (type, t == 0);
+    if ((t == 0 ? used_temp1 : used_temp2) || cand == ec_hr1 || cand == ec_hr2) continue;
+    hr = cand;
+  }
+  if (hr == MIR_NON_VAR) /* No clean temp reg left; should not happen, fall back.  */
+    hr = get_temp_hard_reg (type, used_temp1 ? FALSE : TRUE);
+  int idx = (*reloads_num)++;
+  gen_assert (idx < MAX_INSN_RELOADS);
+  reloads[idx].var = var;
+  reloads[idx].type = type;
+  reloads[idx].hreg = hr;
   return hr;
 }
 
@@ -7929,9 +7941,9 @@ static MIR_reg_t change_reg (gen_ctx_t gen_ctx, MIR_op_t *mem_op, MIR_reg_t reg,
   MIR_reg_t loc = VARR_GET (MIR_reg_t, reg_renumber, reg);
   if (loc <= MAX_HARD_REG) return loc;
   MIR_type_t type = MIR_reg_type (ctx, reg - MAX_HARD_REG, curr_func_item->u.func);
-  MIR_reg_t reload_hreg = get_reload_hreg (gen_ctx, reg, type, out_p);
+  MIR_reg_t reload_hreg = get_reload_hreg (gen_ctx, reg, type, out_p, insn);
   MIR_reg_t temp_addr_hreg
-    = (out_p || type != MIR_T_I64 ? get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64, out_p)
+    = (out_p || type != MIR_T_I64 ? get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64, out_p, insn)
                                   : reload_hreg);
   gen_assert (!MIR_addr_code_p (insn->code));
   return add_ld_st (gen_ctx, mem_op, loc, base_reg, data_mode, reload_hreg, out_p, temp_addr_hreg,
@@ -8079,7 +8091,7 @@ static void transform_addr (gen_ctx_t gen_ctx, MIR_insn_t insn, MIR_reg_t base_r
   type = MIR_reg_type (ctx, reg - MAX_HARD_REG, curr_func_item->u.func);
   gen_assert (loc > MAX_HARD_REG);
   offset = target_get_stack_slot_offset (gen_ctx, type, loc - MAX_HARD_REG - 1);
-  temp_hard_reg = get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64, FALSE);
+  temp_hard_reg = get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64, FALSE, insn);
   new_insn1 = MIR_new_insn (ctx, MIR_MOV, _MIR_new_var_op (ctx, temp_hard_reg),
                             MIR_new_int_op (ctx, offset + _MIR_addr_offset (ctx, insn->code)));
   new_insn2 = MIR_new_insn (ctx, MIR_ADD, _MIR_new_var_op (ctx, temp_hard_reg),
@@ -8231,8 +8243,8 @@ static int rewrite_insn (gen_ctx_t gen_ctx, MIR_insn_t insn, MIR_reg_t base_reg,
   out_reloads_num = in_reloads_num = 0;
   if (addr_reload_p) { /* not enough 2 temp int hard regs: address reload: */
     reload_addr (gen_ctx, insn, in_mem_op_num, out_mem_op_num, base_reg);
-    get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64,
-                     FALSE); /* reserve the 1st int temp hard reg */
+    get_reload_hreg (gen_ctx, MIR_NON_VAR, MIR_T_I64, FALSE,
+                     insn); /* reserve the 1st int temp hard reg */
   }
   if (MIR_addr_code_p (insn->code)) transform_addr (gen_ctx, insn, base_reg);
   call_p = MIR_call_code_p (insn->code);
