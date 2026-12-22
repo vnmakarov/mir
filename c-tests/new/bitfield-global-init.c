@@ -1,9 +1,12 @@
 /* Initialization of a global object whose bitfields have different declared
    types must not drop values: the storage unit holding several bitfields is
-   emitted in full, not truncated to the current field's type. */
+   emitted in full, not truncated to the current field's type.  The char field
+   is explicitly signed so the expected output does not depend on the target's
+   default char signedness (unsigned on the AAPCS64 Linux ABI, signed on
+   x86-64 Linux and Apple arm64). */
 #include <stdio.h>
 
-struct S { char a : 4; long b : 4; int c : 10; };
+struct S { signed char a : 4; long b : 4; int c : 10; };
 
 static struct S global = { 3, 2, 18 };
 static struct S global2 = { 15, 15, 1023 };
