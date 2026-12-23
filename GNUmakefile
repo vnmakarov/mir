@@ -201,7 +201,7 @@ endif
 clean: clean-mir clean-c2m clean-utils clean-l2m clean-adt-tests clean-mir-tests clean-mir2c-test clean-bench
 	$(RM) $(EXECUTABLES) $(BUILD_DIR)/libmir.$(LIBSUFF) $(BUILD_DIR)/$(SOLIB)
 
-test: header-test readme-example-test mir-bin-run-test aarch64-far-branch-test gen-c2mir-log-test gen-lazy-test scan-number-test scan-func-context-test c2mir-test
+test: header-test readme-example-test mir-bin-run-test aarch64-far-branch-test gen-c2mir-log-test gen-lazy-test scan-number-test scan-func-context-test multi-ret-test c2mir-test
 
 test-all: adt-test simplify-test fp-op-test io-test scan-test mir2c-test $(L2M-TEST) test
 
@@ -398,13 +398,16 @@ clean-mir-tests: clean-mir-utility-tests clean-mir-interp-tests clean-mir-gen-te
 
 # ------------------ MIR utility tests ------------------------
 
-.PHONY: simplify-test fp-op-test scan-test scan-number-test scan-func-context-test io-test ssa-combine-loop-phi-test aarch64-mem-disp-test aarch64-far-branch-test clean-mir-utility-tests
+.PHONY: simplify-test fp-op-test multi-ret-test scan-test scan-number-test scan-func-context-test io-test ssa-combine-loop-phi-test aarch64-mem-disp-test aarch64-far-branch-test clean-mir-utility-tests
 
 simplify-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(SRC_DIR)/mir-tests/simplify.c
 	$(COMPILE_AND_LINK) $^ $(EXEO)$(BUILD_DIR)/simplify-test $(LDLIBS) && $(BUILD_DIR)/simplify-test$(EXE)
 
 fp-op-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(SRC_DIR)/mir-tests/fp-op-test.c
 	$(COMPILE_AND_LINK) $^ $(EXEO)$(BUILD_DIR)/fp-op-test $(LDLIBS) && $(BUILD_DIR)/fp-op-test$(EXE)
+
+multi-ret-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(SRC_DIR)/mir-tests/multi-ret-test.c
+	$(COMPILE_AND_LINK) $^ $(EXEO)$(BUILD_DIR)/multi-ret-test $(LDLIBS) && $(BUILD_DIR)/multi-ret-test$(EXE)
 
 hello-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/mir-gen.$(OBJSUFF) $(SRC_DIR)/mir-tests/hello.c
 	$(COMPILE_AND_LINK) $^ $(EXEO)$(BUILD_DIR)/hello-test $(LDLIBS) && $(BUILD_DIR)/hello-test$(EXE)
@@ -431,7 +434,7 @@ io-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(SRC_DIR)/mir-tests/io.c
 
 clean-mir-utility-tests:
 	$(RM) $(BUILD_DIR)/run-test$(EXE) $(BUILD_DIR)/simplify-test$(EXE) $(BUILD_DIR)/fp-op-test$(EXE)
-	$(RM) $(BUILD_DIR)/hello-test$(EXE)
+	$(RM) $(BUILD_DIR)/multi-ret-test$(EXE) $(BUILD_DIR)/hello-test$(EXE)
 	$(RM) $(BUILD_DIR)/scan-test$(EXE) $(BUILD_DIR)/scan-number-test$(EXE) $(BUILD_DIR)/scan-func-context-test$(EXE) $(BUILD_DIR)/io-test$(EXE)
 	$(RM) $(BUILD_DIR)/aarch64-mem-disp-test$(EXE) $(BUILD_DIR)/aarch64-far-branch-test$(EXE)
 

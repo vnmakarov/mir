@@ -3595,9 +3595,19 @@ static void make_one_ret (MIR_context_t ctx, MIR_item_t func_item) {
     ret_label = MIR_new_label (ctx);
     MIR_insert_insn_before (ctx, func_item, last_ret_insn, ret_label);
   }
-  for (i = 0; i < func->nres; i++) { /* generate ext insn before last ret */
-    ret_reg_op = last_ret_insn->ops[i];
-    VARR_PUSH (MIR_op_t, ret_ops, ret_reg_op);
+  for (i = 0; i < func->nres; i++) {
+    if (ret_label != NULL && func->nres > 1) {
+      /* The last ret can repeat an operand or use a source of another ret.
+         Give each result a fresh destination and copy the last ret's inputs
+         before the common label so other paths skip these moves.  */
+      mov_code = get_type_move_code (res_types[i]);
+      ret_reg = new_temp_reg (ctx, mov_code == MIR_MOV ? MIR_T_I64 : res_types[i], func);
+      ret_reg_op = MIR_new_reg_op (ctx, ret_reg);
+      MIR_insert_insn_before (ctx, func_item, ret_label,
+                              MIR_new_insn (ctx, mov_code, ret_reg_op, last_ret_insn->ops[i]));
+      last_ret_insn->ops[i] = ret_reg_op;
+    }
+    VARR_PUSH (MIR_op_t, ret_ops, last_ret_insn->ops[i]);
     switch (res_types[i]) {
     case MIR_T_I8: ext_code = MIR_EXT8; break;
     case MIR_T_U8: ext_code = MIR_UEXT8; break;
@@ -3608,8 +3618,7 @@ static void make_one_ret (MIR_context_t ctx, MIR_item_t func_item) {
     default: ext_code = MIR_INVALID_INSN; break;
     }
     if (ext_code == MIR_INVALID_INSN) continue;
-    mov_code = get_type_move_code (res_types[i]);
-    ret_reg = _MIR_new_temp_reg (ctx, mov_code == MIR_MOV ? MIR_T_I64 : res_types[i], func);
+    ret_reg = new_temp_reg (ctx, MIR_T_I64, func);
     ret_reg_op = MIR_new_reg_op (ctx, ret_reg);
     MIR_insert_insn_before (ctx, func_item, last_ret_insn,
                             MIR_new_insn (ctx, ext_code, ret_reg_op, last_ret_insn->ops[i]));
