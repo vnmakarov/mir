@@ -395,6 +395,7 @@ The executable is "configurable" with environment variables:
     * m6f (Apple M6 Linux VM, aarch64 Fedora 41)
     * gcc version is 16.2.1 on local/arrow and 14.2.1 on m6f
     * clang version is 22.1.8 on local/arrow and 19.1.7 on m6f
+    * [ccc](https://github.com/anthropics/claudes-c-compiler) (Claude's C Compiler) 14.2.0 (run with `-O`)
     * [cproc](https://github.com/michaelforney/cproc) is Michael Forney's C11 implementation based on the **QBE** compiler backend
     * [tcc](https://bellard.org/tcc/) (0.9.28rc) is the tiny C11 compiler
     * c2m is built from the current MIR source with the default MIR-generator optimization level 2
@@ -406,6 +407,7 @@ The executable is "configurable" with environment variables:
     | **c2m -eg** |   **0.85**      |   **0.81**      |   **1.00**      |   **0.90**      |   **0.97**    |   **0.92**    |
     | c2m -eb     |      0.81       |      0.76       |      0.90       |      0.78       |     0.93      |     0.88      |
     | clang -O2   |      0.98       |      0.96       |      1.00       |      0.99       |     1.15      |     1.08      |
+    | ccc         |      0.53       |      0.41       |      0.56       |      0.44       |     0.45      |     0.37      |
     | cproc       |      0.73       |      0.68       |      0.75       |      0.71       |     0.72      |     0.71      |
     | tcc         |      0.50       |      0.44       |      0.53       |      0.46       |     0.45      |     0.40      |
 
