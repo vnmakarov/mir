@@ -23,7 +23,7 @@
 
 ## Disclaimer
    * **There is absolutely no warranty that the code will work for any tests except ones given here and on platforms
-     other than x86_64 Linux/OSX/Windows, aarch64 Linux/OSX(Apple M1), and ppc64le/s390x/riscv64 Linux**
+     other than x86_64 Linux/OSX/Windows, aarch64 Linux/OSX(Apple M1-M6), and ppc64le/s390x/riscv64 Linux**
 
 ## MIR
   * MIR is strongly typed IR
@@ -390,17 +390,17 @@ The executable is "configurable" with environment variables:
 
   * Here is generated code performance related to GCC -O2 for different C compilers on 15 small C benchmarks
     (from directory `c-benchmarks`) measured on three machines:
-    * local (AMD Ryzen 9 9900X, x86-64 Fedora 44)
-    * arrow (Intel Core Ultra 7 270K Plus, x86-64 Fedora 44)
-    * m6f (Apple M6 Linux VM, aarch64 Fedora 41)
-    * gcc version is 16.2.1 on local/arrow and 14.2.1 on m6f
-    * clang version is 22.1.8 on local/arrow and 19.1.7 on m6f
+    * 9900X (AMD Ryzen 9 9900X, x86-64 Fedora 44)
+    * 270K+ (Intel Core Ultra 7 270K Plus, x86-64 Fedora 44)
+    * M6 (Apple M6 Linux VM, aarch64 Fedora 41)
+    * gcc version is 16.2.1 on 9900X/270K+ and 14.2.1 on M6
+    * clang version is 22.1.8 on 9900X/270K+ and 19.1.7 on M6
     * [ccc](https://github.com/anthropics/claudes-c-compiler) (Claude's C Compiler) 14.2.0 (run with `-O`)
     * [cproc](https://github.com/michaelforney/cproc) is Michael Forney's C11 implementation based on the **QBE** compiler backend
     * [tcc](https://bellard.org/tcc/) (0.9.28rc) is the tiny C11 compiler
     * c2m is built from the current MIR source with the default MIR-generator optimization level 2
 
-    | Compiler    | Average (local) | Geomean (local) | Average (arrow) | Geomean (arrow) | Average (m6f) | Geomean (m6f) |
+    | Compiler    | Average (9900X) | Geomean (9900X) | Average (270K+) | Geomean (270K+) | Average (M6)  | Geomean (M6)  |
     |-------------|-----------------|-----------------|-----------------|-----------------|---------------|---------------|
     | gcc -O2     |      1.00       |      1.00       |      1.00       |      1.00       |     1.00      |     1.00      |
     | gcc -O0     |      0.57       |      0.50       |      0.56       |      0.48       |     0.50      |     0.44      |
@@ -440,6 +440,6 @@ The executable is "configurable" with environment variables:
 
 ## Porting MIR
   * Currently MIR works on x86_64, aarch64, ppc64le, s390x, riscv64 Linux,
-    x86_64/aarch64 (Apple M1) MacOS, and x86_64 Windows
+    x86_64/aarch64 (Apple M1-M6) MacOS, and x86_64 Windows
   * [HOW-TO-PORT-MIR.md](https://github.com/vnmakarov/mir/blob/master/HOW-TO-PORT-MIR.md) outlines process of porting MIR
     * On my estimation an experienced developer can port MIR (including `c2m`) to another target for 1-2 months
