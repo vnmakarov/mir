@@ -124,6 +124,14 @@ EOF
       run "ccomp -O3" "ccomp -O3 $bench.c -lm" "./a.out $arg" "$expect_out" "$inputf" $first
       first=
   fi
+  if test x$short != xshort && ccc-x86 -I$(gcc -print-file-name=include) $tempc >/dev/null 2>&1; then
+      run "ccc" "ccc-x86 -I$(gcc -print-file-name=include) -O $bench.c -lm" "./a.out $arg" "$expect_out" "$inputf" $first
+      first=
+  fi
+  if test x$short != xshort && ccc-arm -I$(gcc -print-file-name=include) $tempc >/dev/null 2>&1; then
+      run "ccc" "ccc-arm -I$(gcc -print-file-name=include) -O $bench.c -lm" "./a.out $arg" "$expect_out" "$inputf" $first
+      first=
+  fi
   if test x$short != xshort && ! grep -F setjmp.h $bench.c >/dev/null 2>&1; then
     if emcc $tempc -s STANDALONE_WASM >/dev/null 2>&1 && wasmer run ./a.out.wasm >/dev/null 2>&1; then
       run "emcc/wasmer" "emcc -s STANDALONE_WASM -s TOTAL_MEMORY=200mb $bench.c" "wasmer run ./a.out.wasm -- $arg" "$expect_out" "$inputf" $first
