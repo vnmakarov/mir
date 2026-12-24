@@ -4359,6 +4359,19 @@ static mem_expr_t find_first_available_mem_expr (mem_expr_t list, bitmap_t avail
   return NULL;
 }
 
+/* Return true if the value read by LOAD can be overwritten before STORE to the same memory.  A
+   store of another alias class can do it and leave LOAD available. */
+static int may_be_overwritten_p (bb_insn_t load, bb_insn_t store) {
+  if (store->insn->ops[0].u.var_mem.alias == 0 && store->insn->ops[0].u.var_mem.nonalias == 0)
+    return FALSE;
+  if (load->bb != store->bb) return TRUE;
+  for (bb_insn_t bb_insn = DLIST_NEXT (bb_insn_t, load); bb_insn != store;
+       bb_insn = DLIST_NEXT (bb_insn_t, bb_insn))
+    if (move_code_p (bb_insn->insn->code) && bb_insn->insn->ops[0].mode == MIR_OP_VAR_MEM)
+      return TRUE;
+  return FALSE;
+}
+
 /* Memory displacement to prefer for memory address recalculation instead.  */
 #ifndef TARGET_MAX_MEM_DISP
 #define TARGET_MAX_MEM_DISP 127
@@ -4694,7 +4707,8 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
             update_mem_loc_alloca_flag (gen_ctx, insn->ops[0].u.var_mem.nloc, se->def->alloca_flag);
             bb_insn_t prev_bb_insn = prev_mem_expr->insn->data;
             if (def_bb_insn->gvn_val_const_p == prev_bb_insn->gvn_val_const_p
-                && def_bb_insn->gvn_val == prev_bb_insn->gvn_val) { /* x == y: remove insn */
+                && def_bb_insn->gvn_val == prev_bb_insn->gvn_val
+                && !may_be_overwritten_p (prev_bb_insn, bb_insn)) { /* x == y: remove insn */
               gen_assert (def_bb_insn->alloca_flag == prev_bb_insn->alloca_flag);
               DEBUG (2, {
                 fprintf (debug_file, "  deleting ");
@@ -4902,6 +4916,15 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
                    && !bitmap_bit_p (curr_available_mem, ((bb_insn_t) e->insn->data)->mem_index)) {
           e = add_expr (gen_ctx, insn, TRUE);
           DEBUG (2, { print_expr (gen_ctx, e, "Replacing"); });
+        } else if (move_code_p (insn->code) && insn->ops[1].mode == MIR_OP_VAR_MEM
+                   && (e->insn->ops[1].u.var_mem.alias != insn->ops[1].u.var_mem.alias
+                       || e->insn->ops[1].u.var_mem.nonalias != insn->ops[1].u.var_mem.nonalias)) {
+          /* The memory was loaded with another alias.  A store can change it and leave one of the
+             loads available, so do not reuse that load here, nor this one later. */
+          bitmap_clear_bit_p (curr_available_mem, bb_insn->mem_index);
+          bitmap_set_bit_p (removed_mem, bb_insn->mem_index);
+          print_bb_insn_value (gen_ctx, bb_insn);
+          continue;
         }
         bb_insn->gvn_val_const_p = FALSE;
         bb_insn->gvn_val = e->num;
