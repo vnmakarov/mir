@@ -10658,10 +10658,10 @@ static void get_type_alias_name (c2m_ctx_t c2m_ctx, struct type *type, VARR (cha
 }
 
 /* The OUTERMOST anonymous union a member is declared inside (NULL if none):
-   the member's storage overlaps every other member of that union, so its
-   accesses belong to the union's alias class.  An anonymous struct on the way
-   changes nothing (its members do not overlap); an anonymous union nested in
-   another anonymous union is covered by the outer one. */
+   the member's storage overlaps every other member of that union.  An
+   anonymous struct on the way changes nothing (its members do not overlap);
+   an anonymous union nested in another anonymous union is covered by the
+   outer one. */
 static struct type *enclosing_anon_union_type (decl_t decl) {
   struct type *res = NULL;
 
@@ -10674,6 +10674,8 @@ static struct type *enclosing_anon_union_type (decl_t decl) {
   return res;
 }
 
+/* A part of a union can be accessed through other members of the union and through a pointer to the
+   part.  If the parts have different alias classes, only class 0 conflicts with all accesses. */
 static MIR_alias_t get_type_alias (c2m_ctx_t c2m_ctx, struct type *type) {
   MIR_context_t ctx = c2m_ctx->ctx;
   gen_ctx_t gen_ctx = c2m_ctx->gen_ctx;
@@ -10686,6 +10688,7 @@ static MIR_alias_t get_type_alias (c2m_ctx_t c2m_ctx, struct type *type) {
     /* fall through */
   case TM_UNDEF:
   case TM_STRUCT:
+  case TM_UNION:
   case TM_ARR:
   case TM_FUNC: return 0;
   default: break;
@@ -10697,33 +10700,51 @@ static MIR_alias_t get_type_alias (c2m_ctx_t c2m_ctx, struct type *type) {
   return MIR_alias (ctx, VARR_ADDR (char, temp_string));
 }
 
-/* Return the alias class of the union whose storage NODE designates (through structs and arrays
-   nested in the union), or 0 if NODE is not in a union. Array elements of a union member need the
-   union's alias class too: after array-to-pointer conversion an element access would otherwise use
-   only the element type's class, so GVN/DSE would miss its conflict with another union member (e.g.
-   serializing a long double through a union of uint64_t[2] and long double). */
-static MIR_alias_t union_member_alias (c2m_ctx_t c2m_ctx, node_t node) {
+/* Return the alias class of all scalar parts of TYPE, or 0 if they have different classes. */
+static MIR_alias_t get_parts_alias (c2m_ctx_t c2m_ctx, struct type *type) {
+  MIR_alias_t alias, res = 0;
+
+  if (type->mode == TM_ARR) return get_parts_alias (c2m_ctx, type->u.arr_type->el_type);
+  if (type->mode != TM_STRUCT && type->mode != TM_UNION) return get_type_alias (c2m_ctx, type);
+  for (node_t m = NL_HEAD (NL_EL (type->u.tag_type->u.ops, 1)->u.ops); m != NULL; m = NL_NEXT (m))
+    if (m->code == N_MEMBER) {
+      alias = get_parts_alias (c2m_ctx, ((decl_t) m->attr)->decl_spec.type);
+      if (alias == 0 || (res != 0 && alias != res)) return 0;
+      res = alias;
+    }
+  return res;
+}
+
+/* Return TRUE if TYPE is a union whose parts have different alias classes. */
+static int mixed_union_p (c2m_ctx_t c2m_ctx, struct type *type) {
+  return type != NULL && type->mode == TM_UNION && get_parts_alias (c2m_ctx, type) == 0;
+}
+
+/* Return TRUE if NODE designates a part of such a union.  An array element is in the union
+   containing the array, but an object is not in the union containing a pointer to the object. */
+static int mixed_union_part_p (c2m_ctx_t c2m_ctx, node_t node) {
   node_t base;
-  struct type *base_type, *union_type;
-  decl_t decl;
+  struct type *type;
 
   switch (node->code) {
   case N_FIELD:
   case N_DEREF_FIELD:
-    decl = ((struct expr *) node->attr)->u.lvalue_node->attr;
-    union_type = enclosing_anon_union_type (decl);
-    if (union_type != NULL) return get_type_alias (c2m_ctx, union_type);
-    base = NL_HEAD (node->u.ops);
-    base_type = ((struct expr *) base->attr)->type;
-    if (node->code == N_DEREF_FIELD) {
-      if (base_type->mode != TM_PTR) return 0;
-      base_type = base_type->u.ptr_type;
-    }
-    if (base_type->mode == TM_UNION) return get_type_alias (c2m_ctx, base_type);
-    return union_member_alias (c2m_ctx, base);
-  case N_IND: return union_member_alias (c2m_ctx, NL_HEAD (node->u.ops));
-  default: return 0;
+    type = enclosing_anon_union_type (((struct expr *) node->attr)->u.lvalue_node->attr);
+    if (mixed_union_p (c2m_ctx, type)) return TRUE;
+    break;
+  case N_ADD: /* a[i] is *(a + i) */
+  case N_SUB:
+  case N_IND:
+  case N_DEREF: break;
+  default: return FALSE;
   }
+  base = NL_HEAD (node->u.ops);
+  type = ((struct expr *) base->attr)->type;
+  if (type->mode == TM_PTR) {
+    if (type->arr_type == NULL) return mixed_union_p (c2m_ctx, type->u.ptr_type);
+    type = type->u.ptr_type;
+  }
+  return mixed_union_p (c2m_ctx, type) || mixed_union_part_p (c2m_ctx, base);
 }
 
 static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_t false_label,
@@ -12915,12 +12936,7 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     }
     res = op1;
     res.decl = NULL;
-    alias = get_type_alias (c2m_ctx, el_type);
-    if (arr_type->mode == TM_PTR && arr_type->arr_type != NULL) {
-      MIR_alias_t union_alias = union_member_alias (c2m_ctx, arr);
-
-      if (union_alias != 0) alias = union_alias;
-    }
+    alias = mixed_union_part_p (c2m_ctx, r) ? 0 : get_type_alias (c2m_ctx, el_type);
     if (res.mir_op.mode == MIR_OP_REG)
       res.mir_op
         = MIR_new_alias_mem_op (ctx, t, 0, res.mir_op.u.reg, 0, 1, alias, arr_type->antialias);
@@ -13012,9 +13028,11 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
       res = op1;
     } else {
       struct expr *op_e = NL_HEAD (r->u.ops)->attr;
+      MIR_alias_t alias = mixed_union_part_p (c2m_ctx, r) ? 0 : get_type_alias (c2m_ctx, type);
+
       t = get_mir_type (c2m_ctx, type);
-      op1.mir_op = MIR_new_alias_mem_op (ctx, t, 0, op1.mir_op.u.reg, 0, 1,
-                                         get_type_alias (c2m_ctx, type), op_e->type->antialias);
+      op1.mir_op
+        = MIR_new_alias_mem_op (ctx, t, 0, op1.mir_op.u.reg, 0, 1, alias, op_e->type->antialias);
       res = new_op (NULL, op1.mir_op);
     }
     break;
@@ -13029,38 +13047,22 @@ static op_t gen (c2m_ctx_t c2m_ctx, node_t r, MIR_label_t true_label, MIR_label_
     decl = def_node->attr;
     op1 = gen (c2m_ctx, NL_HEAD (r->u.ops), NULL, NULL, r->code == N_DEREF_FIELD, NULL, NULL);
     t = get_mir_type (c2m_ctx, decl->decl_spec.type);
-    /* A member reached through an ANONYMOUS union shares storage with that union's other members,
-       so the access carries the UNION's alias class (get_type_alias registers the member-class
-       conflicts), exactly as a named-union access does.  With the member type's own class instead,
-       `struct { union { long long ival; double fval; }; } v; v.fval = 1.5; return v.ival;` read
-       the stale ival at -O2 (GVN saw two non-conflicting classes) -- issue #473. */
-    struct type *anon_union_type = enclosing_anon_union_type (decl);
+    /* Use the declared member type, not e->type: the checker demotes narrow bitfields to TP_INT,
+       so e->type would give a different alias class ('i') than the 'L' used for stores of the
+       same storage unit -- GVN/DSE then treat load and store as disjoint and delete the store. */
+    alias = mixed_union_part_p (c2m_ctx, r) ? 0 : get_type_alias (c2m_ctx, decl->decl_spec.type);
     if (r->code == N_FIELD) {
       assert (op1.mir_op.mode == MIR_OP_MEM);
-      /* Use the declared member type, not e->type: the checker demotes narrow bitfields to TP_INT,
-         so e->type would give a different alias class ('i') than the 'L' used for stores of the
-         same storage unit -- GVN/DSE then treat load and store as disjoint and delete the store. */
-      alias = (op1.mir_op.u.mem.alias != 0 && MIR_alias_name (ctx, op1.mir_op.u.mem.alias)[0] == 'U'
-                 ? op1.mir_op.u.mem.alias
-               : anon_union_type != NULL ? get_type_alias (c2m_ctx, anon_union_type)
-                                         : get_type_alias (c2m_ctx, decl->decl_spec.type));
       op1.mir_op
         = MIR_new_alias_mem_op (ctx, t, op1.mir_op.u.mem.disp + decl->offset, op1.mir_op.u.mem.base,
                                 op1.mir_op.u.mem.index, op1.mir_op.u.mem.scale, alias,
                                 decl->decl_spec.type->antialias);
     } else {
-      struct expr *left = NL_HEAD (r->u.ops)->attr;
-      assert (left->type->mode == TM_PTR);
+      assert (((struct expr *) NL_HEAD (r->u.ops)->attr)->type->mode == TM_PTR);
       op1 = force_reg (c2m_ctx, op1, MIR_T_I64);
       assert (op1.mir_op.mode == MIR_OP_REG);
-      op1.mir_op
-        = MIR_new_alias_mem_op (ctx, t, decl->offset, op1.mir_op.u.reg, 0, 1,
-                                get_type_alias (c2m_ctx, left->type->u.ptr_type->mode == TM_UNION
-                                                           ? left->type->u.ptr_type
-                                                         : anon_union_type != NULL
-                                                           ? anon_union_type
-                                                           : decl->decl_spec.type),
-                                decl->decl_spec.type->antialias);
+      op1.mir_op = MIR_new_alias_mem_op (ctx, t, decl->offset, op1.mir_op.u.reg, 0, 1, alias,
+                                         decl->decl_spec.type->antialias);
     }
     res = new_op (decl, op1.mir_op);
     break;
