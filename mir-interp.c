@@ -516,7 +516,9 @@ static void generate_icode (MIR_context_t ctx, MIR_item_t func_item) {
         = (char *) (func_desc->code + (int64_t) lref->label->data) + lref->disp;
     else
       *(int64_t *) lref->load_addr
-        = (int64_t) lref->label->data - (int64_t) lref->label2->data + lref->disp;
+        = ((int64_t) lref->label->data - (int64_t) lref->label2->data)
+            * (int64_t) sizeof (MIR_val_t)
+          + lref->disp;
   }
   mir_assert (max_nreg < MIR_MAX_REG_NUM);
   func_desc->nregs = max_nreg + 1;
