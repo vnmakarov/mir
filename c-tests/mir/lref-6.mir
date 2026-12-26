@@ -1,0 +1,17 @@
+M0:	module
+	forward d
+main:	func	i32, i32:argc
+	local	i64:p, i64:a, i64:r
+	mov p, d
+	laddr a, L1
+	add a, a, i64:(p)
+	jmpi a
+L1:	mov r, 1
+	jmp end
+L2:	mov r, 2
+end:	sub r, r, 2
+	ret r
+	endfunc
+d:	lref L2, L1
+	export main
+	endmodule
