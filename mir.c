@@ -4540,6 +4540,7 @@ void _MIR_update_code_arr (MIR_context_t ctx, uint8_t *base, size_t nloc,
   size_t i, len, start, max_offset = 0;
 
   mir_assert (relocs != NULL);
+  if (nloc == 0) return;
   for (i = 0; i < nloc; i++)
     if (max_offset < relocs[i].offset) max_offset = relocs[i].offset;
   start = (size_t) base / page_size * page_size;
