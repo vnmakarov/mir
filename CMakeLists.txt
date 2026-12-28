@@ -133,6 +133,9 @@ target_link_libraries(fp_op_test mir)
 add_executable (multi_ret_test "mir-tests/multi-ret-test.c")
 target_link_libraries(multi_ret_test mir)
 
+add_executable (code_alloc_test "mir-tests/code-alloc-test.c")
+target_link_libraries(code_alloc_test mir)
+
 add_executable (scan_test "mir-tests/scan-test.c")
 target_link_libraries(scan_test mir)
 
@@ -142,6 +145,7 @@ target_link_libraries(io_test mir)
 add_test(simplify-test simplify_test)
 add_test(fp-op-test fp_op_test)
 add_test(multi-ret-test multi_ret_test)
+add_test(code-alloc-test code_alloc_test)
 add_test(scan-test scan_test)
 add_test(io-test io_test)
 

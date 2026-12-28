@@ -4447,9 +4447,10 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
 
   if ((len = VARR_LENGTH (code_holder_t, code_holders)) > 0) {
     ch_ptr = VARR_ADDR (code_holder_t, code_holders) + len - 1;
-    ch_ptr->free = (uint8_t *) ((uint64_t) (ch_ptr->free + 15) / 16 * 16); /* align */
-    if (ch_ptr->free + size <= ch_ptr->bound) return ch_ptr;
+    ch_ptr->free = (uint8_t *) (((uintptr_t) ch_ptr->free + 15) / 16 * 16); /* align */
+    if (size <= (size_t) (ch_ptr->bound - ch_ptr->free)) return ch_ptr;
   }
+  if (size > SIZE_MAX - page_size) return NULL;
   npages = (size + page_size) / page_size;
   len = page_size * npages;
   if (code_reserve_start != NULL && (size_t) (code_reserve_bound - code_reserve_free) >= len) {
@@ -4517,7 +4518,7 @@ uint8_t *_MIR_publish_code_by_addr (MIR_context_t ctx, void *addr, const uint8_t
   code_holder_t *ch_ptr = get_last_code_holder (ctx, 0);
   uint8_t *res = NULL;
 
-  if (ch_ptr != NULL && ch_ptr->free == addr && ch_ptr->free + code_len <= ch_ptr->bound)
+  if (ch_ptr != NULL && ch_ptr->free == addr && code_len <= (size_t) (ch_ptr->bound - ch_ptr->free))
     res = add_code (ctx, ch_ptr, code, code_len);
   return res;
 }
