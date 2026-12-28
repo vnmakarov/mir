@@ -1,0 +1,15 @@
+# UCOMISS needs a REX prefix for the high XMM registers.
+M0:	module
+main:	func	i32
+	global	f:x:xmm10, f:y:xmm11
+	local	i64:eq, i64:ne
+	fmov	x, 1.0f
+	fmov	y, 2.0f
+	feq	eq, x, y
+	fne	ne, x, y
+	xor	ne, ne, 1
+	or	eq, eq, ne
+	ret	eq
+	endfunc
+	export	main
+	endmodule
