@@ -82,8 +82,10 @@ static int default_mem_protect (void *addr, size_t len, MIR_mem_protect_t prot, 
   return VirtualProtect (addr, len, native_prod, &old_prot) ? 0 : -1;
 }
 
-static int default_mem_unmap (void *addr, size_t len, void *user_data CODE_ALLOC_UNUSED) {
-  return VirtualFree (addr, len, MEM_RELEASE) ? 0 : -1;
+static int default_mem_unmap (void *addr, size_t len CODE_ALLOC_UNUSED,
+                              void *user_data CODE_ALLOC_UNUSED) {
+  /* The size must be 0 for MEM_RELEASE: */
+  return VirtualFree (addr, 0, MEM_RELEASE) ? 0 : -1;
 }
 
 static void *default_mem_map (size_t len, void *user_data CODE_ALLOC_UNUSED) {
