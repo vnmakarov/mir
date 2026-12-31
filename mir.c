@@ -4457,7 +4457,7 @@ static code_holder_t *get_last_code_holder (MIR_context_t ctx, size_t size) {
     code_reserve_free += len;
   } else {
     mem = (uint8_t *) MIR_mem_map (ctx->code_alloc, len);
-    if (mem == MAP_FAILED) return NULL;
+    if (mem == NULL) return NULL;
   }
   ch.start = mem;
   ch.free = mem;
@@ -4576,7 +4576,7 @@ static void code_init (MIR_context_t ctx) {
   code_reserve_start = code_reserve_free = code_reserve_bound = NULL;
   if (MIR_CODE_RESERVE_SIZE != 0) {
     uint8_t *mem = (uint8_t *) MIR_mem_map (ctx->code_alloc, MIR_CODE_RESERVE_SIZE);
-    if (mem != MAP_FAILED) {
+    if (mem != NULL) {
       code_reserve_start = code_reserve_free = mem;
       code_reserve_bound = mem + MIR_CODE_RESERVE_SIZE;
     }

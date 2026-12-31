@@ -6,12 +6,11 @@
 #define MIR_CODE_ALLOC_H
 
 #include <assert.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define MAP_FAILED NULL
 
 typedef enum MIR_mem_protect {
   PROT_WRITE_EXEC,
@@ -25,8 +24,11 @@ typedef struct MIR_code_alloc {
   void *user_data;
 } *MIR_code_alloc_t;
 
+/* Returns NULL on failure.  The allocator may report failure as NULL or as (void *) -1, the value
+   of MAP_FAILED that mmap returns.  */
 static inline void *MIR_mem_map (MIR_code_alloc_t code_alloc, size_t len) {
-  return code_alloc->mem_map (len, code_alloc->user_data);
+  void *mem = code_alloc->mem_map (len, code_alloc->user_data);
+  return mem == (void *) -1 ? NULL : mem;
 }
 
 static inline int MIR_mem_unmap (MIR_code_alloc_t code_alloc, void *addr, size_t len) {

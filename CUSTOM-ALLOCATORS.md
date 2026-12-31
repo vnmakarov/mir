@@ -39,7 +39,7 @@ Apart from the pointers and sizes one would expected, all functions additionally
 
 `MIR_code_alloc` is the executable code related allocator type defined by MIR. It is used to map and unmap pages of memory, as well as manipulate their protection. Users wishing to provide an executable code allocator need to define the following functions:
 
-- `void *(*mem_map) (size_t len, void *user_data)`: allocate and zero `len` bytes of memory (see `mmap` / `VirtualAlloc`)
+- `void *(*mem_map) (size_t len, void *user_data)`: allocate and zero `len` bytes of memory (see `mmap` / `VirtualAlloc`). Return `NULL` or `(void *) -1` (`MAP_FAILED`) on failure
 - `int (*mem_unmap) (void *ptr, size_t len, void *user_data)`: free `len` bytes of memory at `ptr`, previously allocated by a call to `mem_map` (see `munmap` / `VirtualFree`)
 - `int (*mem_protect) (void *ptr, size_t len, MIR_mem_protect_t prot, void *user_data)`: change the protection of memory identified by `ptr` and `len` according to the flags specified in `prot` (see `mprotect` / `VirtualProtect`)
 
@@ -189,7 +189,7 @@ Code shipped as part of the main MIR library should avoid calling standard memor
 - `void *MIR_calloc (MIR_alloc_t alloc, size_t num, size_t size)`
 - `void *MIR_realloc (MIR_alloc_t alloc,  void *ptr, size_t old_size, size_t new_size)`
 - `void MIR_free (MIR_alloc_t alloc, void *ptr)`
-- `void *MIR_mem_map (MIR_code_alloc_t code_alloc, size_t len)`
+- `void *MIR_mem_map (MIR_code_alloc_t code_alloc, size_t len)` (returns `NULL` on failure)
 - `int MIR_mem_unmap (MIR_code_alloc_t code_alloc, void *ptr, size_t len)`
 - `int MIR_mem_protect (MIR_code_alloc_t code_alloc, void *ptr, size_t len, MIR_mem_protect_t prot)`
 
