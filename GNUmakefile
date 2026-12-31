@@ -526,7 +526,7 @@ clean-mir-interp-tests:
 .PHONY: gen-test18 gen-inlay-test gen-inline-test gen-other-finish-test gen-c2mir-log-test gen-lazy-test
 
 gen-test: gen-test-loop gen-test-sieve gen-test-get-thunk-addr gen-other-finish-test gen-c2mir-log-test gen-lazy-test gen-issue219-test gen-inlay-test gen-inline-test gen-test1 gen-test2 gen-test3 gen-test4 gen-test5 gen-test6 gen-test7\
-          gen-test8 gen-test9 gen-test10 gen-test11 gen-test12 gen-test13 gen-test14 gen-test15 gen-test16 gen-test18
+          gen-test8 gen-test9 gen-test10 gen-test11 gen-test12 gen-test13 gen-test14 gen-test15 gen-test16 gen-test18 gen-test19
 
 gen-test-loop: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/mir-gen.$(OBJSUFF) $(SRC_DIR)/mir-tests/loop-sieve-gen.c | $(BUILD_DIR)/mir-tests
 	$(COMPILE_AND_LINK) -DTEST_GEN_LOOP -DTEST_GEN_DEBUG=1 $^ $(LDLIBS) $(EXEO)$(BUILD_DIR)/mir-tests/gen-loop-test$(EXE)
@@ -602,6 +602,9 @@ gen-test16: $(BUILD_DIR)/run-test$(EXE)
 
 gen-test18: $(BUILD_DIR)/run-test$(EXE)
 	$(BUILD_DIR)/run-test$(EXE) -g $(SRC_DIR)/mir-tests/test18.mir
+
+gen-test19: $(BUILD_DIR)/run-test$(EXE)
+	$(BUILD_DIR)/run-test$(EXE) -g $(SRC_DIR)/mir-tests/test19.mir
 
 gen-inlay-test: $(BUILD_DIR)/mir.$(OBJSUFF) $(BUILD_DIR)/mir-gen.$(OBJSUFF) $(SRC_DIR)/mir-tests/inlay-test.c | $(BUILD_DIR)/mir-tests
 	$(COMPILE_AND_LINK) $^ $(LDLIBS) $(EXEO)$(BUILD_DIR)/mir-tests/inlay-test$(EXE)

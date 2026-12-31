@@ -4392,6 +4392,36 @@ static void remove_unreachable_bb_edges (gen_ctx_t gen_ctx, bb_t bb, VARR (bb_t)
   }
 }
 
+/* Folding a branch can leave a loop which has no path from the entry any more.  Its blocks still
+   have predecessors, so remove their output edges here.  Otherwise GVN would process them, and
+   removing copies there can make a phi or a move use its own result, or make moves use each
+   other.  The insns are kept: jump optimization removes them later.  */
+static void cut_unreachable_loops (gen_ctx_t gen_ctx) {
+  bb_t bb, first_bb = DLIST_EL (bb_t, curr_cfg->bbs, 2);
+  edge_t e, next_e;
+
+  if (first_bb == NULL) return;
+  bitmap_clear (temp_bitmap2);
+  VARR_TRUNC (bb_t, pending, 0);
+  for (bb = first_bb; bb != NULL; bb = DLIST_NEXT (bb_t, bb))
+    if ((bb == first_bb || bb->reachable_p) && bitmap_set_bit_p (temp_bitmap2, bb->index))
+      VARR_PUSH (bb_t, pending, bb);
+  while (VARR_LENGTH (bb_t, pending) != 0) {
+    bb = VARR_POP (bb_t, pending);
+    for (e = DLIST_HEAD (out_edge_t, bb->out_edges); e != NULL; e = DLIST_NEXT (out_edge_t, e))
+      if (bitmap_set_bit_p (temp_bitmap2, e->dst->index)) VARR_PUSH (bb_t, pending, e->dst);
+  }
+  for (bb = first_bb; bb != NULL; bb = DLIST_NEXT (bb_t, bb)) {
+    if (bitmap_bit_p (temp_bitmap2, bb->index)) continue;
+    for (e = DLIST_HEAD (out_edge_t, bb->out_edges); e != NULL; e = next_e) {
+      next_e = DLIST_NEXT (out_edge_t, e);
+      remove_edge_phi_ops (gen_ctx, e);
+      e->dst->flag = TRUE; /* to recalculate dst mem_av_in */
+      delete_edge (gen_ctx, e);
+    }
+  }
+}
+
 static void gvn_modify (gen_ctx_t gen_ctx) {
   MIR_context_t ctx = gen_ctx->ctx;
   bb_t bb;
@@ -4851,6 +4881,7 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
             remove_edge_phi_ops (gen_ctx, edge);
             edge->dst->flag = TRUE; /* to recalculate dst mem_av_in */
             delete_edge (gen_ctx, edge);
+            cut_unreachable_loops (gen_ctx);
             deleted_branches_num++;
           } else {
             new_insn = MIR_new_insn (ctx, MIR_JMP, insn->ops[0]); /* label is always 0-th op */
@@ -4870,6 +4901,7 @@ static void gvn_modify (gen_ctx_t gen_ctx) {
             remove_edge_phi_ops (gen_ctx, edge);
             edge->dst->flag = TRUE; /* to recalculate dst mem_av_in */
             delete_edge (gen_ctx, edge);
+            cut_unreachable_loops (gen_ctx);
           }
         } else { /* x=... and x is const => x=...; x=const */
           new_insn = MIR_new_insn (ctx, MIR_MOV, insn->ops[0], MIR_new_int_op (ctx, val));

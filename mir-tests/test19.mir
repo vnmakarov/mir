@@ -1,0 +1,21 @@
+# Folding "bf done, c" leaves the loop with no path from the entry.  GVN used to process the
+# loop, turned its moves into a cycle of copies, and then followed that cycle forever.
+m:		module
+		import exit
+exit_p:		proto i64:code
+main:		func
+		local i64:x, i64:y, i64:z, i64:c
+		mov c, 0
+		mov x, 7
+		mov y, 1
+		bf done, c
+loop:
+		mov y, x
+		add z, y, 1
+		mov x, y
+		jmp loop
+done:
+		sub c, x, 7
+		call exit_p, exit, c
+		endfunc
+		endmodule
