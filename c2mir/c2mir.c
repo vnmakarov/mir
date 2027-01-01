@@ -8724,8 +8724,8 @@ static void check (c2m_ctx_t c2m_ctx, node_t r, node_t context) {
     e->const_p = TRUE;
     e->c.d_val = r->u.ld;
     break;
-  case N_CH:
-    e = create_basic_type_expr (c2m_ctx, r, TP_CHAR);
+  case N_CH: /* an integer character constant has type int */
+    e = create_basic_type_expr (c2m_ctx, r, TP_INT);
     e->const_p = TRUE;
     if (char_is_signed_p ())
       e->c.i_val = r->u.ch;
@@ -9596,7 +9596,7 @@ static void check (c2m_ctx_t c2m_ctx, node_t r, node_t context) {
     check (c2m_ctx, op1, r);
     e1 = op1->attr;
     t = *e1->type;
-    if (integer_type_p (&t)) t = integer_promotion (&t);
+    clear_type_qual (&t.type_qual); /* lvalue conversion only, no integer promotion */
     list = NL_NEXT (op1);
     for (ga = NL_HEAD (list->u.ops); ga != NULL; ga = NL_NEXT (ga)) {
       assert (ga->code == N_GENERIC_ASSOC);
@@ -9613,7 +9613,7 @@ static void check (c2m_ctx_t c2m_ctx, node_t r, node_t context) {
       decl_spec = type_name->attr;
       if (incomplete_type_p (c2m_ctx, decl_spec->type)) {
         error (c2m_ctx, POS (ga), "_Generic case has incomplete type");
-      } else if (compatible_types_p (&t, decl_spec->type, TRUE)) {
+      } else if (compatible_types_p (&t, decl_spec->type, FALSE)) {
         if (ga_case)
           error (c2m_ctx, POS (ga_case),
                  "_Generic expr type is compatible with more than one generic association type");
@@ -9623,7 +9623,7 @@ static void check (c2m_ctx_t c2m_ctx, node_t r, node_t context) {
           type_name2 = NL_HEAD (ga2->u.ops);
           if (type_name2->code != N_IGNORE
               && !(incomplete_type_p (c2m_ctx, t2 = ((struct decl_spec *) type_name2->attr)->type))
-              && compatible_types_p (t2, decl_spec->type, TRUE)) {
+              && compatible_types_p (t2, decl_spec->type, FALSE)) {
             error (c2m_ctx, POS (ga), "two or more compatible generic association types");
             break;
           }
