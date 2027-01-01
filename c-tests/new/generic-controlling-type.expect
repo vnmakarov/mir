@@ -1,0 +1,6 @@
+_Bool char schar uchar short ushort
+char short
+char ushort char
+int int int
+char *, const char *, char *, int *
+1 1 1
