@@ -4119,7 +4119,8 @@ static void process_inlines (MIR_context_t ctx, MIR_item_t func_item) {
     if (func_insn->code != MIR_INLAY
         && (called_func_insns_num > (func_insn->code != MIR_CALL ? MIR_MAX_INSNS_FOR_INLINE
                                                                  : MIR_MAX_INSNS_FOR_CALL_INLINE)
-            || (func_insns_num > MIR_MAX_FUNC_INLINE_GROWTH * original_func_insns_num / 100
+            || (func_insns_num + called_func_insns_num
+                  > (100 + MIR_MAX_FUNC_INLINE_GROWTH) * original_func_insns_num / 100
                 && func_insns_num > MIR_MAX_CALLER_SIZE_FOR_ANY_GROWTH_INLINE))) {
       simplify_op (ctx, func_item, func_insn, 1, FALSE, func_insn->code, FALSE, TRUE);
       continue;
